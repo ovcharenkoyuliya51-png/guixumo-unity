@@ -88,13 +88,23 @@ namespace GuixuMo
 
         public static void ClearSave() { SaveSystem.Clear(); }
 
+        public static string BootError = "";
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
         {
-            if (I != null) return;
-            var g = new GameObject("GuixuMoGame");
-            DontDestroyOnLoad(g);
-            g.AddComponent<Game>();
+            try
+            {
+                if (I != null) return;
+                var g = new GameObject("GuixuMoGame");
+                DontDestroyOnLoad(g);
+                g.AddComponent<Game>();
+            }
+            catch (System.Exception e)
+            {
+                BootError = "Boot failed: " + e.Message;
+                Debug.LogError("[GuixuMo] " + BootError + "\n" + e);
+            }
         }
 
         void Awake()
@@ -104,11 +114,45 @@ namespace GuixuMo
             Screen.orientation = ScreenOrientation.LandscapeLeft;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             QualitySettings.vSyncCount = 0;
-            Data = SaveSystem.Load();
-            LoadSettingsQuality();
-            BuildWorld();
-            ApplyStats(true);
-            gameObject.AddComponent<Hud>();
+            try { Data = SaveSystem.Load(); }
+            catch (System.Exception e) { BootError = "Save load failed: " + e.Message; Debug.LogError("[GuixuMo] " + e); Data = new SaveData(); }
+            try { LoadSettingsQuality(); }
+            catch (System.Exception e) { Debug.LogError("[GuixuMo] LoadSettingsQuality failed: " + e); }
+            try { BuildWorld(); }
+            catch (System.Exception e)
+            {
+                BootError = "World build failed: " + e.Message;
+                Debug.LogError("[GuixuMo] BuildWorld failed: " + e);
+                EnsureFallbackCamera();
+            }
+            try { ApplyStats(true); }
+            catch (System.Exception e) { Debug.LogError("[GuixuMo] ApplyStats failed: " + e); }
+            // Hud 必须挂上：即使世界构建失败也要有界面和错误提示，不能白屏无提示
+            try { if (GetComponent<Hud>() == null) gameObject.AddComponent<Hud>(); }
+            catch (System.Exception e) { BootError = "Hud failed: " + e.Message; Debug.LogError("[GuixuMo] " + e); }
+        }
+
+        void EnsureFallbackCamera()
+        {
+            if (Camera.main != null) return;
+            var go = new GameObject("Fallback Camera");
+            var c = go.AddComponent<Camera>();
+            c.clearFlags = CameraClearFlags.SolidColor;
+            c.backgroundColor = new Color(0.90f, 0.88f, 0.82f);
+            go.tag = "MainCamera";
+            go.transform.position = new Vector3(0, 8, -14);
+            go.transform.rotation = Quaternion.Euler(28, 0, 0);
+        }
+
+        void OnGUI()
+        {
+            if (string.IsNullOrEmpty(BootError)) return;
+            var style = new GUIStyle(GUI.skin.label);
+            style.fontSize = Mathf.Max(18, Screen.height / 28);
+            style.normal.textColor = Color.red;
+            style.wordWrap = true;
+            GUI.Label(new Rect(24, 24, Screen.width - 48, Screen.height / 3),
+                "归墟墨启动异常（请截图反馈）: " + BootError, style);
         }
 
         void LoadSettingsQuality()

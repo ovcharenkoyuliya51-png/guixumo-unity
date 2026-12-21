@@ -17,7 +17,7 @@ namespace GuixuMo
             g.transform.SetParent(Root, false);
             g.transform.position = pos;
             g.transform.localScale = Vector3.one * size;
-            var mat = new Material(Shader.Find("Sprites/Default"));
+            var mat = InkGen.SafeMaterial("Sprites/Default");
             mat.color = color;
             g.GetComponent<Renderer>().sharedMaterial = mat;
             var p = g.AddComponent<InkParticle>();
@@ -43,7 +43,7 @@ namespace GuixuMo
             g.transform.SetParent(Root, false);
             g.transform.position = pos + Vector3.up * 0.08f;
             g.transform.localScale = new Vector3(0.4f, 0.025f, 0.4f);
-            var mat = new Material(Shader.Find("Sprites/Default"));
+            var mat = InkGen.SafeMaterial("Sprites/Default");
             mat.color = new Color(color.r, color.g, color.b, 0.55f);
             g.GetComponent<Renderer>().sharedMaterial = mat;
             var r = g.AddComponent<InkRing>(); r.maxRadius = radius; r.duration = duration;
@@ -57,7 +57,7 @@ namespace GuixuMo
             g.transform.position = pos + dir.normalized * range * 0.45f + Vector3.up * 1.1f;
             g.transform.rotation = Quaternion.LookRotation(dir.sqrMagnitude > 0.01f ? dir : Vector3.forward);
             g.transform.localScale = new Vector3(width, 0.14f, range * 0.9f);
-            var mat = new Material(Shader.Find("Sprites/Default"));
+            var mat = InkGen.SafeMaterial("Sprites/Default");
             mat.color = new Color(color.r, color.g, color.b, 0.8f);
             g.GetComponent<Renderer>().sharedMaterial = mat;
             g.AddComponent<InkFade>().life = 0.22f;
@@ -71,7 +71,7 @@ namespace GuixuMo
             g.transform.position = pos;
             g.transform.localScale = new Vector3(size, size * 0.4f, size * 1.8f);
             if (dir.sqrMagnitude > 0.01f) g.transform.rotation = Quaternion.LookRotation(dir.normalized);
-            var mat = new Material(Shader.Find("Sprites/Default"));
+            var mat = InkGen.SafeMaterial("Sprites/Default");
             mat.color = new Color(color.r, color.g, color.b, 0.35f);
             g.GetComponent<Renderer>().sharedMaterial = mat;
             g.AddComponent<InkFade>().life = life;

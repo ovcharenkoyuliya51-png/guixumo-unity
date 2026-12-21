@@ -132,10 +132,20 @@ namespace GuixuMo
         const string Key = "guixu_mo_save_v2";
         public static SaveData Load()
         {
-            string j = PlayerPrefs.GetString(Key, "");
-            if (string.IsNullOrEmpty(j)) return new SaveData();
-            try { var d = JsonUtility.FromJson<SaveData>(j); if (d == null) return new SaveData(); d.Normalize(); return d; }
-            catch { return new SaveData(); }
+            try
+            {
+                string j = PlayerPrefs.GetString(Key, "");
+                if (string.IsNullOrEmpty(j)) return new SaveData();
+                var d = JsonUtility.FromJson<SaveData>(j);
+                if (d == null) return new SaveData();
+                d.Normalize();
+                return d;
+            }
+            catch (System.Exception e)
+            {
+                UnityEngine.Debug.LogError("[GuixuMo] SaveSystem.Load failed, using fresh save: " + e);
+                return new SaveData();
+            }
         }
         public static void Save(SaveData d)
         {

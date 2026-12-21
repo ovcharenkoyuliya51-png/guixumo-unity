@@ -8,6 +8,34 @@ namespace GuixuMo
         static readonly Dictionary<string, Material> Cache = new Dictionary<string, Material>();
         static readonly Dictionary<string, Texture2D> TexCache = new Dictionary<string, Texture2D>();
 
+        /// <summary>Shader.Find 兜底：空场景构建时 Standard/Sprites/Default 可能被剔除，
+        /// 找不到就逐级降级，绝不让 new Material(null) 抛异常导致白屏。</summary>
+        public static Shader SafeShader(string name)
+        {
+            var sh = Shader.Find(name);
+            if (sh != null) return sh;
+            Debug.LogWarning("[GuixuMo] Shader.Find failed: " + name + ", falling back.");
+            sh = Shader.Find("Sprites/Default");
+            if (sh != null) return sh;
+            sh = Shader.Find("Unlit/Color");
+            if (sh != null) return sh;
+            return Shader.Find("Hidden/InternalErrorShader");
+        }
+
+        public static Material SafeMaterial(string shaderName)
+        {
+            var sh = SafeShader(shaderName);
+            // InternalErrorShader 也找不到时用默认材质拷贝，避免 Material(null) 异常
+            if (sh == null)
+            {
+                var def = Resources.GetBuiltinResource<Material>("Default-Material.mat");
+                if (def != null) return new Material(def);
+                Debug.LogError("[GuixuMo] No usable shader/material found.");
+                return def;
+            }
+            return new Material(sh);
+        }
+
         public static Texture2D PaperTex(int size = 256)
         {
             if (TexCache.TryGetValue("paper", out var t)) return t;
@@ -53,8 +81,7 @@ namespace GuixuMo
         {
             string k = key + "_" + color.r.ToString("0.00") + "_" + color.g.ToString("0.00") + "_" + color.b.ToString("0.00") + "_" + emission.ToString("0.00") + "_" + transparent;
             if (Cache.TryGetValue(k, out var m)) return m;
-            var sh = Shader.Find("Standard");
-            m = new Material(sh);
+            m = SafeMaterial("Standard");
             m.color = color;
             m.SetFloat("_Glossiness", 0.12f);
             if (emission > 0f) { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", color * emission); }
@@ -73,7 +100,7 @@ namespace GuixuMo
         {
             string k = key + tint.r.ToString("0.00") + tint.g.ToString("0.00") + tint.b.ToString("0.00");
             if (Cache.TryGetValue(k, out var m)) return m;
-            m = new Material(Shader.Find("Standard"));
+            m = SafeMaterial("Standard");
             m.mainTexture = tex; m.mainTextureScale = tiling; m.color = tint;
             m.SetFloat("_Glossiness", 0.05f);
             Cache[k] = m; return m;

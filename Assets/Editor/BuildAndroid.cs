@@ -21,8 +21,11 @@ namespace GuixuMo.EditorTools
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.useCustomKeystore = false;
             PlayerSettings.colorSpace = ColorSpace.Gamma;
-            PlayerSettings.gpuSkinning = true;
-            PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3, UnityEngine.Rendering.GraphicsDeviceType.Vulkan });
+            PlayerSettings.gpuSkinning = false;
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3 });
+            PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Android, ManagedStrippingLevel.Disabled);
+            PlayerSettings.stripEngineCode = false;
             AssetDatabase.SaveAssets();
             var scenes = new[] { "Assets/Scenes/Main.unity" };
             string path = EditorUtility.SaveFilePanel("保存 APK", "", "GuixuMo.apk", "apk");

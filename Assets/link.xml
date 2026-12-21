@@ -1,0 +1,4 @@
+<linker>
+  <!-- 保留全部游戏代码，防止 IL2CPP 裁剪掉 RuntimeInitializeOnLoadMethod 的 Game.Boot 等入口 -->
+  <assembly fullname="Assembly-CSharp" preserve="all" />
+</linker>
