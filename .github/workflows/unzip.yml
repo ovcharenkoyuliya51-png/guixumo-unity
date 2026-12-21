@@ -11,11 +11,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip
+      - name: Unzip v4 project
         run: |
-          unzip -o guixumo-repo-ready.zip -x ".github/*"
-          rm -f guixumo-repo-ready.zip
+          set -e
+          ls -lh guixumo-v4-repo-ready.zip
+          unzip -l guixumo-v4-repo-ready.zip | head -n 120
+          rm -rf /tmp/guixumo-extract
+          mkdir -p /tmp/guixumo-extract
+          unzip -o guixumo-v4-repo-ready.zip -d /tmp/guixumo-extract
+          SRC=/tmp/guixumo-extract
+          if [ ! -d "$SRC/Assets" ]; then
+            FOUND=$(find /tmp/guixumo-extract -maxdepth 4 -type d -name Assets | head -n 1)
+            echo "Nested Assets found: $FOUND"
+            SRC=$(dirname "$FOUND")
+          fi
+          echo "Project source: $SRC"
+          test -d "$SRC/Assets"
+          test -d "$SRC/ProjectSettings"
+          test -d "$SRC/Packages"
+          rm -rf "$SRC/.github" "$SRC/.git"
+          rm -rf Assets Packages ProjectSettings
+          cp -a "$SRC"/. .
+          rm -f guixumo-v4-repo-ready.zip guixumo-repo-ready.zip
           ls -la
+          grep -nE 'AndroidTargetArchitectures|bundleVersionCode|com.guixumo.inkarpg' ProjectSettings/ProjectSettings.asset || true
       - name: Commit expanded project
         run: |
           git config user.name "github-actions[bot]"
@@ -23,5 +42,5 @@ jobs:
           git add -A -- ':!.github'
           git add -u
           git status --short
-          git diff --cached --quiet || git commit -m "Expand Unity project from zip"
+          git diff --cached --quiet || git commit -m "Expand GuixuMo v4 Unity project (64-bit) from zip"
           git push
