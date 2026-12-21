@@ -12,12 +12,14 @@ namespace GuixuMo
         public static void Burst(Vector3 pos, Color color, int count = 14, float speed = 5f, float size = 0.24f, float life = 0.55f)
         {
             if (Game.I == null || Game.I.look != null && Game.I.look.tier == 0) count = Mathf.Max(4, count / 2);
+            // 优先走对象池墨雾：避免每次命中都 new 材质/GameObject（移动端 GC 大头）
+            if (InkFxPool.I != null) { InkFxPool.Mist(pos, color, Mathf.Min(10, count), Mathf.Max(1.0f, speed * 0.35f)); return; }
             var g = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             var col = g.GetComponent<Collider>(); if (col != null) Object.Destroy(col);
             g.transform.SetParent(Root, false);
             g.transform.position = pos;
             g.transform.localScale = Vector3.one * size;
-            var mat = InkGen.SafeMaterial("Sprites/Default");
+            var mat = new Material(Shader.Find("Sprites/Default"));
             mat.color = color;
             g.GetComponent<Renderer>().sharedMaterial = mat;
             var p = g.AddComponent<InkParticle>();
@@ -43,7 +45,7 @@ namespace GuixuMo
             g.transform.SetParent(Root, false);
             g.transform.position = pos + Vector3.up * 0.08f;
             g.transform.localScale = new Vector3(0.4f, 0.025f, 0.4f);
-            var mat = InkGen.SafeMaterial("Sprites/Default");
+            var mat = new Material(Shader.Find("Sprites/Default"));
             mat.color = new Color(color.r, color.g, color.b, 0.55f);
             g.GetComponent<Renderer>().sharedMaterial = mat;
             var r = g.AddComponent<InkRing>(); r.maxRadius = radius; r.duration = duration;
@@ -57,7 +59,7 @@ namespace GuixuMo
             g.transform.position = pos + dir.normalized * range * 0.45f + Vector3.up * 1.1f;
             g.transform.rotation = Quaternion.LookRotation(dir.sqrMagnitude > 0.01f ? dir : Vector3.forward);
             g.transform.localScale = new Vector3(width, 0.14f, range * 0.9f);
-            var mat = InkGen.SafeMaterial("Sprites/Default");
+            var mat = new Material(Shader.Find("Sprites/Default"));
             mat.color = new Color(color.r, color.g, color.b, 0.8f);
             g.GetComponent<Renderer>().sharedMaterial = mat;
             g.AddComponent<InkFade>().life = 0.22f;
@@ -71,7 +73,7 @@ namespace GuixuMo
             g.transform.position = pos;
             g.transform.localScale = new Vector3(size, size * 0.4f, size * 1.8f);
             if (dir.sqrMagnitude > 0.01f) g.transform.rotation = Quaternion.LookRotation(dir.normalized);
-            var mat = InkGen.SafeMaterial("Sprites/Default");
+            var mat = new Material(Shader.Find("Sprites/Default"));
             mat.color = new Color(color.r, color.g, color.b, 0.35f);
             g.GetComponent<Renderer>().sharedMaterial = mat;
             g.AddComponent<InkFade>().life = life;
@@ -244,48 +246,24 @@ namespace GuixuMo
             if (elite) col = Color.Lerp(col, new Color(0.55f, 0.43f, 0.28f), 0.55f);
             if (boss) col = Color.Lerp(col, new Color(0.44f, 0.26f, 0.28f), 0.65f);
             if (isPlayerMirror) col = new Color(0.74f, 0.38f, 0.34f);
-            var mat = InkGen.Mat("enemy" + col.r.ToString("0.00") + col.g.ToString("0.00") + col.b.ToString("0.00"), col);
-            var dark = InkGen.Mat("enemyDark", new Color(0.16f, 0.19f, 0.20f));
-            if (kind == 0)
-            {
-                InkGen.Prim(PrimitiveType.Capsule, transform, new Vector3(0, 1.1f, 0), new Vector3(0.9f, 1.05f, 0.9f), mat);
-                InkGen.Prim(PrimitiveType.Sphere, transform, new Vector3(0, 2.1f, 0.1f), new Vector3(0.66f, 0.62f, 0.66f), mat);
-                InkGen.Prim(PrimitiveType.Cube, transform, new Vector3(-0.24f, 2.78f, 0.1f), new Vector3(0.12f, 0.65f, 0.12f), dark);
-                InkGen.Prim(PrimitiveType.Cube, transform, new Vector3(0.24f, 2.78f, 0.1f), new Vector3(0.12f, 0.65f, 0.12f), dark);
-            }
-            else if (kind == 1)
-            {
-                InkGen.Prim(PrimitiveType.Cube, transform, new Vector3(0, 1.2f, 0), new Vector3(1.1f, 1.7f, 0.8f), mat);
-                InkGen.Prim(PrimitiveType.Sphere, transform, new Vector3(0, 2.3f, 0), new Vector3(0.8f, 0.8f, 0.8f), InkWarmOrDark);
-                InkGen.Prim(PrimitiveType.Cube, transform, new Vector3(0.8f, 1.5f, 0), new Vector3(0.3f, 1.9f, 0.3f), dark);
-            }
-            else if (kind == 2)
-            {
-                InkGen.Prim(PrimitiveType.Sphere, transform, new Vector3(0, 0.7f, 0), new Vector3(1.2f, 0.9f, 1.2f), mat);
-                for (int i = 0; i < 5; i++)
-                {
-                    float a = i * Mathf.PI * 2f / 5f;
-                    InkGen.Prim(PrimitiveType.Cylinder, transform, new Vector3(Mathf.Cos(a) * 0.65f, 1.1f, Mathf.Sin(a) * 0.65f), new Vector3(0.35f, 0.8f, 0.35f), dark);
-                }
-                InkGen.Prim(PrimitiveType.Sphere, transform, new Vector3(0, 1.0f, 0), new Vector3(0.42f, 0.42f, 0.42f), InkGen.Mat("spark", new Color(0.86f, 0.36f, 0.28f), 1.2f));
-            }
+            // v3 水墨模型：普通怪四足异兽，符傀/自爆花/精英BOSS/心魔各自独立造型
+            if (kind == 0) ArtModelsExtra.BuildBeast(transform, col, elite ? 1.12f : 1f, false, elite);
+            else if (kind == 1) ArtModelsExtra.BuildPuppet(transform, col);
+            else if (kind == 2) ArtModelsExtra.BuildFlower(transform, col);
+            else if (kind == 5 || isPlayerMirror) ArtModelsExtra.BuildMirror(transform);
             else
             {
-                float s = boss ? 2.1f : (elite ? 1.3f : 1f);
-                InkGen.Prim(PrimitiveType.Capsule, transform, new Vector3(0, 1.2f * s, 0), new Vector3(1.1f * s, 1.15f * s, 1.1f * s), mat);
-                InkGen.Prim(PrimitiveType.Sphere, transform, new Vector3(0, 2.45f * s, 0.1f), new Vector3(0.8f * s, 0.75f * s, 0.8f * s), mat);
-                for (int i = 0; i < 2; i++)
-                {
-                    float sx = (i == 0 ? -1 : 1) * 0.3f * s;
-                    InkGen.Prim(PrimitiveType.Cylinder, transform, new Vector3(sx, 3.1f * s, 0.1f), new Vector3(0.22f * s, 0.8f * s, 0.22f * s), dark);
-                }
-                if (kind == 5 || isPlayerMirror)
-                {
-                    InkGen.Prim(PrimitiveType.Cube, transform, new Vector3(0.9f * s, 1.8f * s, 0.2f), new Vector3(0.14f * s, 2.6f * s, 0.14f * s), InkGen.Mat("mirrorBlade", new Color(0.88f, 0.62f, 0.56f), 0.6f));
-                }
+                float s = boss ? 1.62f : (elite ? 1.22f : 1f);
+                ArtModelsExtra.BuildBeast(transform, col, s, boss, true);
                 if (boss)
                 {
-                    InkGen.Prim(PrimitiveType.Cylinder, transform, new Vector3(0, 0.08f, 0), new Vector3(3.6f, 0.05f, 3.6f), InkGen.Mat("bossAura", new Color(0.64f, 0.24f, 0.24f, 0.35f), 0.5f));
+                    var spineMat = InkGen.Mat("bossSpine", new Color(0.56f, 0.40f, 0.30f));
+                    for (int i = 0; i < 5; i++)
+                    {
+                        var sp = InkGen.Prim(PrimitiveType.Cylinder, transform, new Vector3(0, (1.55f + i * 0.025f) * s, (0.50f - i * 0.30f) * s), new Vector3(0.10f * s, 0.42f * s, 0.26f * s), spineMat, "BossSpine");
+                        sp.transform.localRotation = Quaternion.Euler(-20f, 0, 0);
+                    }
+                    InkGen.Prim(PrimitiveType.Sphere, transform, new Vector3(0, 2.28f * s, 1.42f * s), new Vector3(0.26f * s, 0.20f * s, 0.26f * s), InkGen.Mat("bossCrownGlow", new Color(0.86f, 0.56f, 0.28f), 1.8f), "BossCrown");
                 }
             }
         }
@@ -426,7 +404,7 @@ namespace GuixuMo
             g.transform.SetParent(transform, false); g.transform.localScale = Vector3.one * s;
             Color c = color;
             if (kind == 1) c = new Color(0.80f, 0.74f, 0.52f);
-            if (kind == 4) c = GD.QualityColors[Mathf.Clamp(quality, 0, 5)];
+            if (kind == 4) c = GD.QualityColors[Mathf.Clamp(quality, 0, GD.QualityColors.Length - 1)];
             g.GetComponent<Renderer>().sharedMaterial = InkGen.Mat("drop" + c.r.ToString("0.00") + c.g.ToString("0.00") + c.b.ToString("0.00"), c, 0.7f);
             if (kind == 4)
             {

@@ -50,7 +50,8 @@ namespace GuixuMo
 
         // 秘境
         public bool inSecret = false;
-        public int secretRegion = 0, secretFloor = 1, secretPortal = 0, secretType = 0; // 0 灵脉 1 试炼 2 归墟 3 奇遇
+        public int secretRegion = 0, secretFloor = 1, secretPortal = 0, secretType = 0;
+        public int secretSelectFloor = 1;
         public float secretTimer = 0f;
         public int secretScore = 0;
         public Vector3 secretReturnPos;
@@ -61,6 +62,11 @@ namespace GuixuMo
         public bool secretRewarded = false;
         public int secretKills = 0;
         public int secretWave = 0;
+        public int secretWavesLeft = 0;
+        public float secretTimeLimit = 240f;
+        public int secretTimeLimitBase = 240;
+        public bool lootBagCommitted = false;
+        public float secretFinishTimer = 0f;
 
         // 交互
         public Interactable nearInteract;
@@ -69,6 +75,7 @@ namespace GuixuMo
         // 心魔试炼
         public bool trialActive = false;
         public Enemy trialBoss = null;
+        public float trialTimer = 0f;
 
         // UI 状态
         public string panel = "";
@@ -85,26 +92,19 @@ namespace GuixuMo
         public float autoSaveTimer = 0f;
         public float tutorialTimer = 0f;
         public bool TouchInputLocked = false;
+        public float bufferedAttackAt = -99f, bufferedDashAt = -99f;
+        public float noiseTimer = 0f;
+        public bool lastHadBuff = false;
 
         public static void ClearSave() { SaveSystem.Clear(); }
-
-        public static string BootError = "";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
         {
-            try
-            {
-                if (I != null) return;
-                var g = new GameObject("GuixuMoGame");
-                DontDestroyOnLoad(g);
-                g.AddComponent<Game>();
-            }
-            catch (System.Exception e)
-            {
-                BootError = "Boot failed: " + e.Message;
-                Debug.LogError("[GuixuMo] " + BootError + "\n" + e);
-            }
+            if (I != null) return;
+            var g = new GameObject("GuixuMoGame");
+            DontDestroyOnLoad(g);
+            g.AddComponent<Game>();
         }
 
         void Awake()
@@ -114,45 +114,11 @@ namespace GuixuMo
             Screen.orientation = ScreenOrientation.LandscapeLeft;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             QualitySettings.vSyncCount = 0;
-            try { Data = SaveSystem.Load(); }
-            catch (System.Exception e) { BootError = "Save load failed: " + e.Message; Debug.LogError("[GuixuMo] " + e); Data = new SaveData(); }
-            try { LoadSettingsQuality(); }
-            catch (System.Exception e) { Debug.LogError("[GuixuMo] LoadSettingsQuality failed: " + e); }
-            try { BuildWorld(); }
-            catch (System.Exception e)
-            {
-                BootError = "World build failed: " + e.Message;
-                Debug.LogError("[GuixuMo] BuildWorld failed: " + e);
-                EnsureFallbackCamera();
-            }
-            try { ApplyStats(true); }
-            catch (System.Exception e) { Debug.LogError("[GuixuMo] ApplyStats failed: " + e); }
-            // Hud 必须挂上：即使世界构建失败也要有界面和错误提示，不能白屏无提示
-            try { if (GetComponent<Hud>() == null) gameObject.AddComponent<Hud>(); }
-            catch (System.Exception e) { BootError = "Hud failed: " + e.Message; Debug.LogError("[GuixuMo] " + e); }
-        }
-
-        void EnsureFallbackCamera()
-        {
-            if (Camera.main != null) return;
-            var go = new GameObject("Fallback Camera");
-            var c = go.AddComponent<Camera>();
-            c.clearFlags = CameraClearFlags.SolidColor;
-            c.backgroundColor = new Color(0.90f, 0.88f, 0.82f);
-            go.tag = "MainCamera";
-            go.transform.position = new Vector3(0, 8, -14);
-            go.transform.rotation = Quaternion.Euler(28, 0, 0);
-        }
-
-        void OnGUI()
-        {
-            if (string.IsNullOrEmpty(BootError)) return;
-            var style = new GUIStyle(GUI.skin.label);
-            style.fontSize = Mathf.Max(18, Screen.height / 28);
-            style.normal.textColor = Color.red;
-            style.wordWrap = true;
-            GUI.Label(new Rect(24, 24, Screen.width - 48, Screen.height / 3),
-                "归墟墨启动异常（请截图反馈）: " + BootError, style);
+            Data = SaveSystem.Load();
+            LoadSettingsQuality();
+            BuildWorld();
+            ApplyStats(true);
+            gameObject.AddComponent<Hud>();
         }
 
         void LoadSettingsQuality()
@@ -174,7 +140,7 @@ namespace GuixuMo
             var camera = camGo.GetComponent<Camera>();
             camera.fieldOfView = 46f;
             camera.nearClipPlane = 0.25f;
-            camera.farClipPlane = 650f;
+            camera.farClipPlane = 1200f;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color(0.90f, 0.88f, 0.82f);
             camGo.tag = "MainCamera";
@@ -182,6 +148,7 @@ namespace GuixuMo
             cam.cam = camera;
             look = gameObject.AddComponent<InkLook>();
             look.SetTier(Data.qualityTier);
+            InkFxPool.Init(Data.qualityTier);
 
             worldRoot = new GameObject("World").transform;
             enemyRoot = new GameObject("Enemies").transform;
@@ -194,7 +161,7 @@ namespace GuixuMo
             cam.target = player.transform;
             cam.yaw = 0f;
             float sx = Mathf.Sin(Time.time * 0.05f) * 0.01f;
-            cam.pitch = 46f;
+            cam.pitch = 55f;
         }
 
         void BuildPlayer()
@@ -204,39 +171,25 @@ namespace GuixuMo
             g.transform.position = new Vector3(0, 0, -9f);
             var body = new GameObject("Body").transform;
             body.SetParent(g.transform, false);
-            var robe = InkGen.Mat("playerRobe", new Color(0.25f, 0.35f, 0.36f));
-            var trim = InkGen.Mat("playerTrim", new Color(0.80f, 0.78f, 0.70f));
-            var hair = InkGen.Mat("playerHair", new Color(0.11f, 0.13f, 0.14f));
-            var skin = InkGen.Mat("playerSkin", new Color(0.82f, 0.74f, 0.65f));
-            InkGen.Prim(PrimitiveType.Capsule, body, new Vector3(0, 1.05f, 0), new Vector3(0.82f, 1.0f, 0.68f), robe);
-            InkGen.Prim(PrimitiveType.Cylinder, body, new Vector3(0, 0.2f, 0), new Vector3(0.78f, 0.12f, 0.62f), trim);
-            InkGen.Prim(PrimitiveType.Sphere, body, new Vector3(0, 1.95f, 0.02f), new Vector3(0.48f, 0.52f, 0.48f), skin);
-            InkGen.Prim(PrimitiveType.Sphere, body, new Vector3(0, 2.1f, -0.08f), new Vector3(0.54f, 0.45f, 0.54f), hair);
-            InkGen.Prim(PrimitiveType.Cylinder, body, new Vector3(0, 2.42f, -0.12f), new Vector3(0.24f, 0.46f, 0.24f), hair);
-            InkGen.Prim(PrimitiveType.Cylinder, body, new Vector3(-0.32f, 2.2f, -0.05f), new Vector3(0.07f, 0.48f, 0.07f), trim);
-            // 飘带
-            for (int i = 0; i < 2; i++)
-            {
-                var rib = InkGen.Prim(PrimitiveType.Cube, body, new Vector3((i == 0 ? -0.22f : 0.22f), 1.1f, -0.42f), new Vector3(0.14f, 1.1f, 0.04f), trim);
-                rib.transform.rotation = Quaternion.Euler(-14f, 0, (i == 0 ? 8f : -8f));
-            }
-            // 初始青冥剑（兵刃可见）
-            InkGen.Prim(PrimitiveType.Cube, body, new Vector3(0.45f, 0.95f, -0.3f), new Vector3(0.08f, 1.4f, 0.08f), InkGen.Mat("swordBlade", new Color(0.72f, 0.78f, 0.76f), 0.2f));
+            // v3：精细水墨修士（收腰道袍、交领、宽袖、发髻、飘带、负剑），全身部件独立建模
+            InkMesh.Place(body, "QingHe");
             player = g.AddComponent<PlayerController>();
             player.body = body;
             player.speed = 7.6f;
             player.dashCharges = 2;
             player.camYaw = 0f;
             InkGen.StripColliders(g);
-            // 玩家灯（已烘焙世界，移动光仅一盏）
+            // 玩家柔光（移动光仅一盏，无阴影，降低移动端开销）
             var lightGo = new GameObject("PlayerLight");
             lightGo.transform.SetParent(g.transform, false); lightGo.transform.localPosition = Vector3.up * 3f;
-            var l = lightGo.AddComponent<Light>(); l.type = LightType.Point; l.range = 12f; l.intensity = 0.8f; l.color = new Color(0.95f, 0.88f, 0.72f);
+            var l = lightGo.AddComponent<Light>(); l.type = LightType.Point; l.range = 11f; l.intensity = 0.16f; l.color = new Color(0.95f, 0.88f, 0.72f);
             l.shadows = LightShadows.None;
         }
 
         public void ApplyStats(bool fullRestore)
         {
+            GD.CleanBuffs(Data);
+            SyncArtifactsFromEquipment();
             stats = StatCalc.Compute(Data);
             float hpMaxNew = stats.hp;
             if (fullRestore || maxHp <= 0f) { maxHp = hpMaxNew; hp = maxHp; }
@@ -300,8 +253,17 @@ namespace GuixuMo
             autoSaveTimer += Time.deltaTime;
             if (autoSaveTimer > 20f) { autoSaveTimer = 0f; SaveAll(); }
             if (Data.luckBuffUntil > 0 && Data.luckBuffUntil < System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) Data.luckBuffUntil = 0;
+            // 丹药临时增益在到期时重算属性（每 1 秒检查一次，负担极低）
+            if (Time.frameCount % 60 == 0)
+            {
+                GD.CleanBuffs(Data);
+                long nowMs = System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                bool anyBuff = Data.buffAtkUntil > nowMs || Data.buffDefUntil > nowMs || Data.buffCritUntil > nowMs || Data.buffDodgeUntil > nowMs;
+                if (anyBuff != lastHadBuff) { lastHadBuff = anyBuff; ApplyStats(false); }
+            }
             if (Time.frameCount % 600 == 0) RefreshDaily();
             if (dead || !string.IsNullOrEmpty(panel)) return;
+            if (bufferedAttackAt > 0f && Time.time - bufferedAttackAt <= 0.15f && attackCd <= 0f) { bufferedAttackAt = -99f; PlayerAttack(); }
             // 玩家状态
             player.invulnerable = Mathf.Max(player.invulnerable, invulUntil > 0 ? 0.1f : 0f);
             invulUntil = Mathf.Max(0f, invulUntil - Time.deltaTime);
@@ -365,7 +327,11 @@ namespace GuixuMo
                 currentRegion = r;
                 SaveAll();
                 Toast("踏入 " + GD.RegionNames[r] + " · 灵韵推荐 " + GD.RealmName(GD.RegionMajor[r] * 4) + " · " + (VeinActiveInRegion(r) ? "灵脉已激活" : "灵脉沉寂"));
-                // 区域进入提示（每区地标式视觉）
+                // 每区不同雾色/环境光，统一低饱和水墨，不增加额外渲染成本
+                RenderSettings.fogColor = Color.Lerp(new Color(.86f,.89f,.85f), GD.RegionFogColors[r], .32f);
+                Color amb = Color.Lerp(new Color(0.64f, 0.65f, 0.62f), GD.RegionGroundColors[r], 0.25f);
+                RenderSettings.ambientLight = amb;
+                cam.cam.backgroundColor = RenderSettings.fogColor;
                 Fx.Ring(player.transform.position, GD.RegionGroundColors[r], 8f, 0.9f);
             }
         }
@@ -408,8 +374,8 @@ namespace GuixuMo
         public void PlayerAttack()
         {
             if (State != GameState.Playing || dead || inSecret && !secretRunning) return;
-            if (attackCd > 0f) return;
-            float interval = 0.42f - Mathf.Min(0.12f, stats.cdr * 0.002f);
+            if (attackCd > 0f && attackCd > 0.15f) { bufferedAttackAt = Time.time; return; }
+            float interval = Mathf.Max(0.30f, 0.42f - Mathf.Min(0.12f, stats.cdr * 0.002f));
             attackCd = interval; attackAnim = interval; comboIndex = (comboIndex % 3) + 1; comboResetTimer = 1.2f;
             player.attackAnim = 0.25f;
             var target = NearestEnemy(player.transform.position, 8.5f);
@@ -466,6 +432,7 @@ namespace GuixuMo
             // 五行克制（精英/首领用区域元素近似）
             int defElem = e.elem >= 0 ? e.elem : (e.region >= 0 && e.region < 6 ? GD.RegionElement[e.region] : -1);
             if (elem >= 0 && defElem >= 0) dmg *= GD.ElemMultiplier(elem, defElem);
+            if (e != null && !e.dead) InkFxPool.Mist(e.transform.position + Vector3.up, new Color(0.30f,0.36f,0.40f), 2, 1.4f);
             bool crit = allowCrit && Random.value * 100f < stats.crit;
             if (crit) dmg *= stats.critDmg * 0.01f;
             if (Time.time < damageBuffUntil) dmg *= 1.25f;
@@ -487,8 +454,9 @@ namespace GuixuMo
             float cdr = 1f - stats.cdr * 0.01f;
             skillCd[sid] = def.cd * cdr; mp -= cost;
             player.castAnim = 0.3f;
+            Sfx.Play("cast");
             int lv = Data.skillLevels[sid];
-            float skillMult = 1f + lv * 0.08f;
+            float skillMult = (1f + lv * 0.08f) * (1f + Mathf.Clamp(stats.skillDmg, -0.3f, 2f));
             var target = NearestEnemy(player.transform.position, 11f);
             Vector3 tdir = player.transform.forward; Vector3 tpos = player.transform.position + tdir * 5f;
             if (target != null) { Vector3 td = target.transform.position - player.transform.position; td.y = 0f; tdir = td.normalized; tpos = target.transform.position; FaceTarget(tdir); }
@@ -648,11 +616,15 @@ namespace GuixuMo
             {
                 FaceTarget(dir);
                 TouchVibe(30);
+                Sfx.Play("dash");
+                InkFxPool.Trail(player.transform.position + Vector3.up, dir, new Color(0.62f,0.76f,0.74f), 0.9f, 0.32f);
             }
         }
 
         public void HealPlayer(float v)
         {
+            // 丹毒越高，丹药回复效果越弱（每点 -0.3%，最多 -30%）
+            v *= 1f - Mathf.Clamp(Data.poison * 0.003f, 0f, 0.30f);
             hp = Mathf.Min(maxHp, hp + v);
             FloatText.Spawn(player.transform.position + Vector3.up * 2.6f, "+" + Mathf.RoundToInt(v), new Color(0.60f, 0.78f, 0.58f), 1.1f);
         }
@@ -703,8 +675,24 @@ namespace GuixuMo
                     // 还魂丹用于死亡复活
                     hp = maxHp * 0.5f; dead = false; panel = ""; invulUntil = 2f;
                     return true;
+                case 10: // 攻元丹：30 分钟内攻击 +20%
+                    Data.buffAtkUntil = System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 30 * 60 * 1000;
+                    Toast("攻元丹：攻击 +20%，持续 30 分钟");
+                    lastHadBuff = true;
+                    break;
+                case 11: // 玄甲丹：30 分钟内防御 +25%
+                    Data.buffDefUntil = System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 30 * 60 * 1000;
+                    Toast("玄甲丹：防御 +25%，持续 30 分钟");
+                    lastHadBuff = true;
+                    break;
+                case 12: // 天机丹：30 分钟内暴击 +10%，突破成功率 +10%
+                    Data.buffCritUntil = System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 30 * 60 * 1000;
+                    Toast("天机丹：暴击 +10%，30 分钟内突破成功率 +10%");
+                    lastHadBuff = true;
+                    break;
             }
             Data.poison = Mathf.Min(100, Data.poison + 1);
+            ApplyStats(false);
             return true;
         }
 
@@ -882,7 +870,7 @@ namespace GuixuMo
                 if (Data.bossOrangeCounter >= 50) { Data.bossOrangeCounter = 0; DropItemAt(e.transform.position, Items.Generate(Data, CurrentIlvl(), 0, 4)); }
             }
             if (e.isWorldBoss) { Data.worldBossDead[Mathf.Clamp(e.region, 0, 5)] = true; SaveAll(); }
-            if (e.isPlayerMirror) CompleteTrial();
+            // 心魔镜像死亡由 UpdateTrial 统一判定
             if (inSecret) { secretKills++; OnSecretKill(e); }
         }
 
@@ -924,10 +912,24 @@ namespace GuixuMo
             if (Random.value < equipChance)
             {
                 int q = Items.RollQuality(Data, currentRegion, isBoss, isElite, false);
-                DropItemAt(p, Items.Generate(Data, ilvl, 0, q));
+                // 秘境与 BOSS 专属掉落池：BOSS 必带专属法宝/高阶部位，普通怪走通用池
+                int slotOverride = -1, artifactId = -1;
+                if (isBoss)
+                {
+                    slotOverride = UnityEngine.Random.value < 0.5f ? 5 : UnityEngine.Random.Range(0, 5);
+                    if (slotOverride == 5) artifactId = SecretBossArtifact(currentRegion);
+                    Data.bossPurpleCounter++;
+                }
+                DropItemAt(p, Items.Generate(Data, ilvl, 0, q, slotOverride, artifactId));
+                // BOSS 专属掉落：额外一件本区主题法宝或该 BOSS 对应的法宝部位
+                if (isBoss && UnityEngine.Random.value < 0.6f)
+                {
+                    int artId = SecretBossArtifact(inSecret ? secretRegion : currentRegion);
+                    DropItemAt(p + new Vector3(1.2f, 0, 0.8f), Items.Generate(Data, ilvl, 0, Mathf.Clamp(q, 2, 4), 5, artId));
+                }
                 if (isBoss && Random.value < 0.75f)
                 {
-                    int q2 = Mathf.Clamp(q + (Random.value < 0.3f ? 1 : 0), 0, 5);
+                    int q2 = Mathf.Clamp(q + (Random.value < 0.3f ? 1 : 0), 0, Mathf.Min(4, q + 2));
                     DropItemAt(p + Random.insideUnitSphere * 1.2f, Items.Generate(Data, ilvl, 0, q2));
                 }
             }
@@ -971,7 +973,7 @@ namespace GuixuMo
             drops.Add(d);
         }
 
-        Color QualityColor(ItemData it) { return GD.QualityColors[Mathf.Clamp(it.quality, 0, 5)]; }
+        Color QualityColor(ItemData it) { return GD.QualityColors[Mathf.Clamp(it.quality, 0, GD.QualityColors.Length - 1)]; }
 
         void UpdateDrops(float dt)
         {
@@ -999,10 +1001,11 @@ namespace GuixuMo
                 case 3: Data.ore += d.amount; break;
                 case 5: Data.celestial += d.amount; break;
                 case 6:
-                    if (d.amount >= 0 && d.amount <= 9) Data.pills[d.amount * 4 + 0]++;
+                    if (d.amount >= 0 && d.amount < GD.PillNames.Length) Data.pills[d.amount * 4 + 0]++;
                     break;
                 case 4:
                     if (d.item == null) break;
+                    Sfx.Play("pickup");
                     // 白绿自动分解
                     if (d.item.quality <= 1 && Data.inventory.Count > 55)
                     {
@@ -1166,7 +1169,9 @@ namespace GuixuMo
                     }
                     break;
                 case InteractKind.Portal:
-                    EnterSecret(it.index, 0);
+                    // 弹出秘境选择：限时、推荐境界、专属掉落与进入按钮
+                    secretPortal = it.index; secretSelectFloor = Mathf.Max(1, Data.unlockedTier);
+                    panel = "secret"; subTab = "secret";
                     break;
                 case InteractKind.WorldBoss:
                     if (Data.worldBossDead[it.region]) { Toast("此方首领已伏诛"); break; }
@@ -1238,10 +1243,13 @@ namespace GuixuMo
             secretFloor = type == 2 ? Mathf.Max(1, Data.unlockedTier) : 1;
             secretReturnPos = player.transform.position;
             secretRunning = true; inSecret = true; secretPhase = 0; secretKills = 0; secretScore = 0; secretTimer = 0f; secretRewarded = false;
+            lootBagCommitted = false;
+            secretTimeLimitBase = 240 - Mathf.Min(120, (secretFloor / 3) * 10) - (secretType == 1 ? 20 : 0);
+            secretTimeLimit = secretTimeLimitBase;
             BuildSecretArena();
             panel = ""; subTab = "";
             UpdateSecretObjective();
-            Toast(GD.RegionNames[region] + "秘境开启 · 第 " + secretFloor + " 层");
+            Toast(GD.RegionNames[region] + "秘境开启 · 第 " + secretFloor + " 层 · 限时 " + secretTimeLimitBase + " 秒");
         }
 
         void BuildSecretArena()
@@ -1265,16 +1273,23 @@ namespace GuixuMo
             }
             // 中心水墨阵
             var ring = InkGen.Prim(PrimitiveType.Cylinder, secretRoot, new Vector3(0, 0.02f, 0), new Vector3(10f, 0.03f, 10f), InkGen.Mat("secretCircle", new Color(0.62f, 0.74f, 0.72f, 0.35f), 0.4f));
-            // 随机箱体障碍
-            for (int i = 0; i < 6; i++)
+            // 随机布局：层数 + 随机种子决定每次进入的障碍柱位置、高度与数量
+            int layoutSeed = secretFloor * 977 + secretRegion * 131 + UnityEngine.Random.Range(1, 999983);
+            int pillarCount = 7 + (layoutSeed % 4);
+            for (int i = 0; i < pillarCount; i++)
             {
-                float a = i * 1.17f; float rad = 9f + (i % 2) * 4f;
-                InkGen.Prim(PrimitiveType.Cube, secretRoot, new Vector3(Mathf.Cos(a) * rad, 0.7f, Mathf.Sin(a) * rad), new Vector3(1.6f, 1.4f, 1.8f), InkGen.Mat("secretRuin", new Color(0.36f, 0.42f, 0.42f)));
+                float a = (i * 2.39996f) + InkMath.Hash(layoutSeed, i, 3) * 1.2f;
+                float rad = 6.5f + InkMath.Hash(layoutSeed, i, 7) * 8.5f;
+                float h = 1.0f + InkMath.Hash(layoutSeed, i, 11) * 2.2f;
+                var ruin = InkGen.Prim(PrimitiveType.Cube, secretRoot, new Vector3(Mathf.Cos(a) * rad, h * 0.5f, Mathf.Sin(a) * rad),
+                    new Vector3(1.3f + InkMath.Hash(layoutSeed, i, 13), h, 1.3f + InkMath.Hash(layoutSeed, i, 17)), InkGen.Mat("secretRuin", new Color(0.36f, 0.42f, 0.42f)));
+                ruin.transform.rotation = Quaternion.Euler(0, a * 57f, 0);
             }
             InkGen.StripColliders(secretRoot.gameObject);
-            // 把玩家放到中心
-            player.transform.position = secretRoot.position + new Vector3(0, 0.2f, 5.5f);
-            cam.yaw = 180f;
+            float spawnA = (layoutSeed % 360) * Mathf.Deg2Rad;
+            player.transform.position = secretRoot.position + new Vector3(Mathf.Cos(spawnA) * 5f, 0.2f, Mathf.Sin(spawnA) * 5f);
+            cam.yaw = Mathf.Repeat(-spawnA * Mathf.Rad2Deg + 180f, 360f);
+            secretPhase = 0;
             // 清除旧怪
             for (int i = enemies.Count - 1; i >= 0; i--) if (enemies[i] != null) { Destroy(enemies[i].gameObject); enemies.RemoveAt(i); }
         }
@@ -1284,6 +1299,7 @@ namespace GuixuMo
             secretPhase = 0;
             secretWave = 0;
             if (secretType == 2) secretFloor = Mathf.Max(secretFloor, 1);
+            secretWavesLeft = 2;
             SpawnSecretWave();
         }
 
@@ -1291,15 +1307,15 @@ namespace GuixuMo
         {
             int region = secretRegion;
             secretWave++;
-            int n = 3 + secretFloor + (secretType == 1 ? 1 : 0);
+            int n = Mathf.Max(2, 2 + secretFloor / 2 + UnityEngine.Random.Range(0, 3) + (secretType == 1 ? 1 : 0));
             for (int i = 0; i < n; i++)
             {
-                float a = i * Mathf.PI * 2f / n + Random.value;
-                float rad = 9f + Random.value * 6f;
+                float a = i * Mathf.PI * 2f / n + UnityEngine.Random.value * 1.2f;
+                float rad = 7f + UnityEngine.Random.value * 8f;
                 Vector3 p = secretRoot.position + new Vector3(Mathf.Cos(a) * rad, 0, Mathf.Sin(a) * rad);
-                int kind = (i + secretWave) % 3;
-                bool elite = (i == 0 && secretWave % 2 == 0) || secretType == 1 && i == 0;
-                var e = SpawnEnemy(kind, p, region, elite, false);
+                int kind = UnityEngine.Random.value < 0.5f ? 0 : (UnityEngine.Random.value < 0.55f ? 1 : 2);
+                bool elite = (i == 0 && (secretWave >= 2 || secretType == 1)) || (secretFloor >= 5 && i == 1 && UnityEngine.Random.value < 0.35f);
+                SpawnEnemy(kind, p, region, elite, false);
             }
             secretEnemiesLeft = n;
         }
@@ -1309,15 +1325,15 @@ namespace GuixuMo
             secretEnemiesLeft = Mathf.Max(0f, secretEnemiesLeft - 1);
             if (secretPhase == 0 && secretEnemiesLeft <= 0f)
             {
-                if (secretType == 0 && secretWave < 1) { SpawnSecretWave(); }
-                else if (secretType == 1 && secretWave < 1) { SpawnSecretWave(); }
+                if (secretWavesLeft > 1) { secretWavesLeft--; SpawnSecretWave(); }
                 else
                 {
                     // 生成首领
                     secretPhase = 1;
                     Vector3 p = secretRoot.position + new Vector3(0, 0, -4f);
-                    var boss = SpawnEnemy(secretType == 2 ? 5 : 4, p, secretRegion, false, true);
-                    boss.title = (secretType == 2 ? "归墟守" : "秘境首领");
+                    int bossKind = secretFloor >= 15 ? 6 : (secretFloor >= 10 ? 5 : 4);
+                    var boss = SpawnEnemy(bossKind, p, secretRegion, false, true);
+                    boss.title = (secretType == 2 ? "归墟守" : (secretFloor >= 10 ? "秘境大妖" : "秘境首领"));
                     var lbl = boss.GetComponent<EnemyLabel>(); if (lbl != null) lbl.title = "【秘境首领】" + boss.title;
                     Toast("秘境首领现身");
                     Fx.Ring(p, new Color(0.74f, 0.32f, 0.28f), 9f, 0.8f);
@@ -1326,9 +1342,33 @@ namespace GuixuMo
             else if (secretPhase == 1 && e.boss)
             {
                 secretPhase = 2;
+                secretFinishTimer = 30f;
                 DropSecretReward();
-                Toast("秘境已清剿 · 上前交互可返回并结算");
+                CommitSecretLoot();
+                Toast("秘境已清剿 · 奖励已保存 · 按交互返回并结算");
             }
+        }
+
+        int SecretBossArtifact(int region)
+        {
+            // 每区 BOSS 专属法宝：竹海=飞剑，寒潭=玄龟盾，废道观=镇魂铃，石窟=乾坤镜，雪岭=聚灵珠，归墟=山河尺
+            return Mathf.Clamp(region, 0, 5);
+        }
+
+        void CommitSecretLoot()
+        {
+            // 把场上掉落转入背包/材料并立即存档，退出或超时也不丢
+            if (inSecret && drops.Count > 0)
+            {
+                for (int i = drops.Count - 1; i >= 0; i--)
+                {
+                    if (drops[i] == null) continue;
+                    PickupDrop(drops[i]);
+                    Destroy(drops[i].gameObject); drops.RemoveAt(i);
+                }
+            }
+            lootBagCommitted = true;
+            SaveAll();
         }
 
         void DropSecretReward()
@@ -1337,18 +1377,25 @@ namespace GuixuMo
             secretRewarded = true;
             var center = secretRoot.position + new Vector3(0, 0, -3f);
             int ilvl = CurrentIlvl() + secretFloor;
-            int qRoll = Items.RollQuality(Data, Mathf.Min(5, secretRegion + secretFloor / 5), true, false, secretType == 3);
+            int qRoll = Items.RollQuality(Data, Mathf.Min(4, secretRegion + secretFloor / 5), true, false, secretType == 3);
             if (Data.unlockedTier <= secretFloor) Data.unlockedTier = secretFloor + 1;
             Data.stones += 40 + secretFloor * 15;
             Data.dust += 15 + secretFloor * 5;
             Data.tokens += 1;
             if (secretFloor % 5 == 0) Data.celestial += 1;
-            // 结算保底：一件蓝品以上
+            // 结算保底：一件蓝品以上 + 本区 BOSS 专属掉落池（主题法宝/高阶装备）
             int q = Mathf.Max(2, qRoll);
             for (int i = 0; i < (secretType == 3 ? 3 : 2); i++)
             {
-                var it = Items.Generate(Data, ilvl, 0, i == 0 ? q : Mathf.Max(1, q - 1));
+                var it = Items.Generate(Data, ilvl, 0, i == 0 ? q : Mathf.Max(1, q - 1), -1, -1);
                 DropItemAt(center + new Vector3((i - 0.5f) * 2f, 0.6f, 0), it);
+            }
+            var exclusive = Items.Generate(Data, ilvl, 0, Mathf.Clamp(q + 1, 3, 4), UnityEngine.Random.value < 0.5f ? 5 : UnityEngine.Random.Range(0, 5), SecretBossArtifact(secretRegion));
+            DropItemAt(center + new Vector3(1.8f, 0.6f, 1.2f), exclusive);
+            if (secretFloor % 5 == 0 && Data.inventory.Count < 79)
+            {
+                var acc = Items.Generate(Data, ilvl, 0, 3, 4, -1);
+                DropItemAt(center + new Vector3(-1.8f, 0.6f, 1.2f), acc);
             }
             SaveAll();
         }
@@ -1357,16 +1404,27 @@ namespace GuixuMo
         {
             if (!inSecret) return;
             secretTimer += dt;
+            // 限时：倒计时归零自动退出；已锁存奖励仍保留
+            if (secretPhase < 2)
+            {
+                float remain = secretTimeLimit - secretTimer;
+                if (remain <= 0f)
+                {
+                    CommitSecretLoot();
+                    Toast("秘境限时已到，保留已获得奖励并退出");
+                    ExitSecret(false);
+                    return;
+                }
+            }
             if (secretPhase == 2)
             {
-                if (secretTimer > 25f) { Toast("自动返回洞府结算"); ExitSecret(true); return; }
+                secretFinishTimer -= dt;
+                if (secretFinishTimer <= 0f) { Toast("自动返回洞府结算"); ExitSecret(true); return; }
             }
-            // 限制玩家在场地内
             Vector3 lp = player.transform.position - secretRoot.position;
             float max = secretPhase == 2 ? 19f : 18f;
             Vector2 flat = new Vector2(lp.x, lp.z);
             if (flat.magnitude > max) { flat = flat.normalized * max; player.transform.position = secretRoot.position + new Vector3(flat.x, lp.y, flat.y); }
-            if (!secretRunning) return;
         }
 
         public void EnterGuixu()
@@ -1379,6 +1437,9 @@ namespace GuixuMo
         public void ExitSecret(bool success)
         {
             if (!inSecret) return;
+            // 退出前先锁存所有掉落，保证即使失败/超时也保留已获得奖励
+            CommitSecretLoot();
+            SaveAll();
             inSecret = false; secretRunning = false;
             if (secretRoot != null) { Destroy(secretRoot.gameObject); secretRoot = null; }
             for (int i = enemies.Count - 1; i >= 0; i--) if (enemies[i] != null) { Destroy(enemies[i].gameObject); enemies.RemoveAt(i); }
@@ -1447,6 +1508,16 @@ namespace GuixuMo
             return Data.stage < 19 && (Data.stage % 4) == 3 && Data.qi >= GD.QiReq(Data.stage);
         }
 
+        public float BreakthroughRate()
+        {
+            // 基础 60%；主灵根「土」+5%，纯度修正 ±10%，天机丹（暴击增益）额外 +10%
+            float rate = 0.60f + (Data.mainRoot == 4 ? 0.05f : 0f);
+            rate += Mathf.Clamp(Data.mainPurity - 80, -20, 20) * 0.005f;
+            if (GD.BuffActive(Data.buffCritUntil)) rate += 0.10f;
+            rate += Mathf.Min(0.60f, Data.breakthroughFails * 0.12f);
+            return Mathf.Clamp(rate, 0.25f, 0.95f);
+        }
+
         public void StartBreakthrough()
         {
             if (trialActive) return;
@@ -1455,7 +1526,6 @@ namespace GuixuMo
             if (GD.PillCount(Data, needPill) < 1) { Toast("缺少" + GD.PillNames[needPill] + "，可在丹房炼制"); return; }
             panel = "";
             trialActive = true;
-            // 在当前位置生成心魔镜像
             Vector3 p = player.transform.position + Quaternion.Euler(0, Random.Range(0, 360f), 0) * Vector3.forward * 8f;
             p.y = World.GroundY(p);
             var e = SpawnEnemy(5, p, currentRegion, false, true, Data.mainRoot, 1.15f, 1.25f);
@@ -1464,7 +1534,8 @@ namespace GuixuMo
             e.specialCd = 3f;
             e.onDeath = MirrorDied;
             trialBoss = e;
-            Toast("心魔试炼：击败你的心魔镜像即可突破");
+            trialTimer = 60f;
+            Toast("心魔试炼：60 秒内击败镜像，随后按 " + Mathf.RoundToInt(BreakthroughRate() * 100f) + "% 判定突破");
         }
 
         void MirrorDied(Enemy e) { CompleteTrial(); }
@@ -1474,21 +1545,53 @@ namespace GuixuMo
             if (!trialActive) return;
             trialActive = false; trialBoss = null;
             int needPill = GD.BreakthroughPill(GD.Major(Data.stage));
-            if (!GD.ConsumePill(Data, needPill, out int pq)) { Toast("突破丹已不足，前往丹房炼制"); SaveAll(); return; }
-            Data.qi = 0f;
-            Data.stage = Mathf.Min(19, Data.stage + 1);
-            Data.poison = 0; Data.attrTakenRealm = 0;
-            Data.tokens += 1; Data.celestial += 1;
-            ApplyStats(true);
-            Fx.Ring(player.transform.position, new Color(0.82f, 0.74f, 0.55f), 12f, 1.2f);
-            Toast("突破成功！境界提升至 " + GD.RealmName(Data.stage) + "，丹毒清零，全属性提升");
+            if (GD.PillCount(Data, needPill) < 1) { Toast("突破丹已耗尽，突破中止"); SaveAll(); return; }
+            // 突破尝试即消耗一枚突破丹（无论成败）
+            GD.ConsumePill(Data, needPill, out int pq);
+            float rate = BreakthroughRate();
+            if (UnityEngine.Random.value < rate)
+            {
+                Data.breakthroughFails = 0;
+                Data.qi = 0f;
+                Data.stage = Mathf.Min(19, Data.stage + 1);
+                Data.poison = 0; Data.attrTakenRealm = 0;
+                Data.tokens += 1; Data.celestial += 1;
+                ApplyStats(true);
+                Fx.Ring(player.transform.position, new Color(0.82f, 0.74f, 0.55f), 12f, 1.2f);
+                Sfx.Play("breakthrough");
+                InkFxPool.Mist(player.transform.position + Vector3.up * 1.5f, new Color(0.72f, 0.80f, 0.76f), 18, 4.5f);
+                Toast("突破成功！境界提升至 " + GD.RealmName(Data.stage) + "，丹毒清零，全属性提升");
+                SaveAll();
+            }
+            else
+            {
+                FailBreakthrough(15, 0.4f, "道基未稳");
+            }
+        }
+
+        void FailBreakthrough(int poisonAdd, float qiKeep, string reason)
+        {
+            Data.qi *= qiKeep;
+            Data.poison = Mathf.Min(100, Data.poison + poisonAdd);
+            Data.breakthroughFails++;
+            ApplyStats(false);
+            Toast("突破失败（" + reason + "）：修为保留 " + Mathf.RoundToInt(qiKeep * 100f) + "%，丹毒 +" + poisonAdd + "，下次突破成功率 +12%");
             SaveAll();
         }
 
         void UpdateTrial(float dt)
         {
             if (!trialActive) return;
-            if (trialBoss == null || trialBoss.dead) { trialActive = false; trialBoss = null; }
+            if (trialBoss == null || trialBoss.dead) { trialActive = false; trialBoss = null; return; }
+            trialTimer -= dt;
+            if (trialTimer <= 0f)
+            {
+                if (trialBoss != null) Destroy(trialBoss.gameObject);
+                trialActive = false; trialBoss = null;
+                int needPill = GD.BreakthroughPill(GD.Major(Data.stage));
+                if (GD.PillCount(Data, needPill) > 0) GD.ConsumePill(Data, needPill, out int pq);
+                FailBreakthrough(10, 0.4f, "心魔试炼超时");
+            }
         }
 
         // ===================== 存档与工具 =====================
@@ -1501,20 +1604,21 @@ namespace GuixuMo
         {
             var d = new SaveData();
             d.hasSave = true;
-            d.mainRoot = mainRoot; d.mainPurity = 80;
-            d.subRoots[0] = subRoot1; d.subPurity[0] = 30;
-            d.subRoots[1] = subRoot2; d.subPurity[1] = 25;
-            d.subCount = subCount;
+            // 灵根随机生成：祈愿主灵根 + 随机纯度、副灵根数量/元素/纯度
+            SpiritRoots.Roll(d, mainRoot);
+            if (subCount > d.subCount) d.subCount = subCount;
+            if (d.subCount >= 1) { if (d.subRoots[0] == d.mainRoot) d.subRoots[0] = (d.mainRoot + 1) % 5; d.subPurity[0] = Mathf.Clamp(20 + subRoot1 * 7, 20, 50); }
+            if (d.subCount >= 2) { if (d.subRoots[1] == d.mainRoot || d.subRoots[1] == d.subRoots[0]) d.subRoots[1] = (d.subRoots[0] + 2) % 5; d.subPurity[1] = Mathf.Clamp(20 + subRoot2 * 7, 20, 50); }
             for (int i = 0; i < 12; i++) d.portalsFound[i] = true;
             d.nextUid = 1;
             d.pills[0 * 4 + 0] = 2;
             d.pills[1 * 4 + 0] = 1;
             Data = d;
             Data.mainRoot = mainRoot;
-            var starter = Items.Generate(Data, 1, 0, 1);
-            starter.slot = 0; starter.name = "青冥剑"; starter.realmReq = 0;
+            var starter = Items.Generate(Data, 1, 0, 1, 3, -1);
+            starter.name = "青冥剑"; starter.realmReq = 0;
             starter.uid = Data.nextUid++;
-            Data.equipment[0] = starter;
+            Data.equipment[3] = starter;
             World.RebuildMarkers(Data);
             ResetPlayerForNewGame();
             SaveAll();
@@ -1529,10 +1633,6 @@ namespace GuixuMo
             for (int i = 0; i < drops.Count; i++) if (drops[i] != null) Destroy(drops[i].gameObject);
             drops.Clear();
             if (secretRoot != null) { Destroy(secretRoot.gameObject); secretRoot = null; }
-            for (int i = 0; i < enemies.Count; i++) if (enemies[i] != null) Destroy(enemies[i].gameObject);
-            enemies.Clear();
-            for (int i = 0; i < drops.Count; i++) if (drops[i] != null) Destroy(drops[i].gameObject);
-            drops.Clear();
             for (int i = 0; i < skillCd.Length; i++) skillCd[i] = 0f;
             artifactCd = 0f; shield = 0f; attackCd = 0f;
             player.transform.position = new Vector3(0, 0, -9f);
@@ -1581,6 +1681,12 @@ namespace GuixuMo
             Data.inventory.Remove(it);
             if (old != null) Data.inventory.Add(old);
             Data.equipment[slot] = it;
+            if (slot == 5 && it.artifactId >= 0)
+            {
+                if (GD.Artifacts[it.artifactId].active) Data.artifactMain = it.artifactId; else Data.artifactSub = it.artifactId;
+                Data.artifactMask |= (1 << it.artifactId);
+                Data.artifactLevels[it.artifactId] = Mathf.Max(Data.artifactLevels[it.artifactId], Mathf.Min(9, 1 + it.quality));
+            }
             ApplyStats(false);
             Toast("已装备 " + it.name);
             SaveAll();
@@ -1592,6 +1698,17 @@ namespace GuixuMo
             if (Data.inventory.Count >= 80) { Toast("背包已满"); return; }
             var it = Data.equipment[slot]; Data.equipment[slot] = null; Data.inventory.Add(it);
             ApplyStats(false); SaveAll();
+        }
+
+        public void SyncArtifactsFromEquipment()
+        {
+            var it = Data.equipment[5];
+            if (it != null && it.artifactId >= 0)
+            {
+                Data.artifactMask |= (1 << it.artifactId);
+                Data.artifactLevels[it.artifactId] = Mathf.Max(Data.artifactLevels[it.artifactId], Mathf.Min(9, 1 + it.quality));
+                if (GD.Artifacts[it.artifactId].active) Data.artifactMain = it.artifactId; else Data.artifactSub = it.artifactId;
+            }
         }
 
         public void DecomposeItem(int uid)
@@ -1631,7 +1748,7 @@ namespace GuixuMo
         public Camera cam;
         public Transform target;
         public float yaw = 0f, pitch = 46f;
-        public float distance = 15.5f;
+        public float distance = 17.5f;
         Vector3 _vel;
 
         void LateUpdate()
@@ -1640,7 +1757,7 @@ namespace GuixuMo
             // 触屏右半屏拖动转视角
             
             yaw += Hud.LookDelta.x * 0.25f;
-            pitch = Mathf.Clamp(pitch - Hud.LookDelta.y * 0.18f, 28f, 68f);
+            pitch = Mathf.Clamp(pitch - Hud.LookDelta.y * 0.18f, 16f, 68f);
             Hud.LookDelta = Vector2.zero;
             yaw = Mathf.Repeat(yaw, 360f);
             Quaternion rot = Quaternion.Euler(pitch, yaw, 0);

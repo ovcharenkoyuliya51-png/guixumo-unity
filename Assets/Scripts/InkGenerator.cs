@@ -8,34 +8,6 @@ namespace GuixuMo
         static readonly Dictionary<string, Material> Cache = new Dictionary<string, Material>();
         static readonly Dictionary<string, Texture2D> TexCache = new Dictionary<string, Texture2D>();
 
-        /// <summary>Shader.Find 兜底：空场景构建时 Standard/Sprites/Default 可能被剔除，
-        /// 找不到就逐级降级，绝不让 new Material(null) 抛异常导致白屏。</summary>
-        public static Shader SafeShader(string name)
-        {
-            var sh = Shader.Find(name);
-            if (sh != null) return sh;
-            Debug.LogWarning("[GuixuMo] Shader.Find failed: " + name + ", falling back.");
-            sh = Shader.Find("Sprites/Default");
-            if (sh != null) return sh;
-            sh = Shader.Find("Unlit/Color");
-            if (sh != null) return sh;
-            return Shader.Find("Hidden/InternalErrorShader");
-        }
-
-        public static Material SafeMaterial(string shaderName)
-        {
-            var sh = SafeShader(shaderName);
-            // InternalErrorShader 也找不到时用默认材质拷贝，避免 Material(null) 异常
-            if (sh == null)
-            {
-                var def = Resources.GetBuiltinResource<Material>("Default-Material.mat");
-                if (def != null) return new Material(def);
-                Debug.LogError("[GuixuMo] No usable shader/material found.");
-                return def;
-            }
-            return new Material(sh);
-        }
-
         public static Texture2D PaperTex(int size = 256)
         {
             if (TexCache.TryGetValue("paper", out var t)) return t;
@@ -59,7 +31,7 @@ namespace GuixuMo
             if (TexCache.TryGetValue(key, out var t)) return t;
             t = new Texture2D(256, 256, TextureFormat.RGBA32, true);
             var cols = new Color[256 * 256];
-            Color baseC = GD.RegionGroundColors[Mathf.Clamp(seed, 0, GD.RegionGroundColors.Length - 1)];
+            Color baseC = Color.Lerp(GD.RegionGroundColors[Mathf.Clamp(seed, 0, GD.RegionGroundColors.Length - 1)],new Color(.68f,.73f,.66f),.35f);
             Color ink = baseC * 0.62f; ink.a = 1f;
             Color pale = Color.Lerp(baseC, new Color(0.88f, 0.86f, 0.80f), 0.35f);
             for (int y = 0; y < 256; y++)
@@ -68,7 +40,7 @@ namespace GuixuMo
                     float n1 = Mathf.PerlinNoise((x + seed * 91) * 0.035f, (y + seed * 57) * 0.035f);
                     float n2 = Mathf.PerlinNoise((x + 200) * 0.11f, (y + 300) * 0.11f);
                     Color c = Color.Lerp(pale, baseC, n1);
-                    float wash = Mathf.SmoothStep(0.58f, 0.82f, Mathf.PerlinNoise((x + seed * 13) * 0.018f + 8f, (y + seed * 29) * 0.018f + 4f));
+                    float wash = Mathf.InverseLerp(0.36f, 0.79f, Mathf.PerlinNoise((x + seed * 13) * 0.018f + 8f, (y + seed * 29) * 0.018f + 4f));
                     c = Color.Lerp(c, ink, wash * 0.45f);
                     float grain = (n2 - 0.5f) * 0.045f;
                     cols[y * 256 + x] = new Color(c.r + grain, c.g + grain, c.b + grain, 1f);
@@ -81,7 +53,8 @@ namespace GuixuMo
         {
             string k = key + "_" + color.r.ToString("0.00") + "_" + color.g.ToString("0.00") + "_" + color.b.ToString("0.00") + "_" + emission.ToString("0.00") + "_" + transparent;
             if (Cache.TryGetValue(k, out var m)) return m;
-            m = SafeMaterial("Standard");
+            var sh = Shader.Find("Standard");
+            m = new Material(sh);
             m.color = color;
             m.SetFloat("_Glossiness", 0.12f);
             if (emission > 0f) { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", color * emission); }
@@ -100,7 +73,7 @@ namespace GuixuMo
         {
             string k = key + tint.r.ToString("0.00") + tint.g.ToString("0.00") + tint.b.ToString("0.00");
             if (Cache.TryGetValue(k, out var m)) return m;
-            m = SafeMaterial("Standard");
+            m = new Material(Shader.Find("Standard"));
             m.mainTexture = tex; m.mainTextureScale = tiling; m.color = tint;
             m.SetFloat("_Glossiness", 0.05f);
             Cache[k] = m; return m;

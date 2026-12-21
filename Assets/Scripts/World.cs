@@ -38,7 +38,13 @@ namespace GuixuMo
 
         public static float GroundY(Vector3 p)
         {
-            return Mathf.Sin(p.x * 0.015f) * 0.35f + Mathf.Cos(p.z * 0.013f) * 0.35f;
+            float radius = new Vector2(p.x,p.z).magnitude;
+            if (radius <= 4.55f) return .48f;
+            if (radius <= 6.5f) return .36f;
+            if (radius <= 9f) return .18f;
+            if (Mathf.Abs(p.x) <= 1.85f && p.z >= -14.1f && p.z < -9f)
+                return .02f + .017f * Mathf.Floor((p.z+14.1f)/.59f);
+            return 0f;
         }
 
         public static void Build(Transform parent, SaveData data)
@@ -48,8 +54,16 @@ namespace GuixuMo
             ExploreRoot.SetParent(parent, false);
             BuildGround(look);
             BuildHome(look);
+            InkMesh.Place(ExploreRoot, "PineCourt");
             for (int r = 0; r < 6; r++) BuildRegion(r, look);
             BuildSky();
+            var sun = new GameObject("Diffuse sky").AddComponent<Light>();
+            sun.transform.SetParent(parent,false);
+            sun.transform.rotation = Quaternion.Euler(53f,-38f,0f);
+            sun.type = LightType.Directional;
+            sun.shadows = LightShadows.None;
+            sun.intensity = .64f;
+            sun.color = new Color(1f,.985f,.93f);
             RebuildMarkers(data);
         }
 
@@ -57,7 +71,7 @@ namespace GuixuMo
         {
             var groundRoot = new GameObject("Ground").transform; groundRoot.SetParent(ExploreRoot, false);
             float cell = 170f;
-            // 整张 5x5 世界底图，按最近区域选择纹理，避免多区重叠 z-fight 与重复面
+            // 世界底图 7x7 区块：按最近区域取水墨地表纹理（低饱和灰青/雪白/焦墨），无重叠面
             for (int tileX = 0; tileX < 7; tileX++)
                 for (int tileZ = 0; tileZ < 7; tileZ++)
                 {
@@ -73,46 +87,50 @@ namespace GuixuMo
                     var col = q.GetComponent<Collider>(); if (col != null) Object.Destroy(col);
                     var ren = q.GetComponent<Renderer>(); ren.sharedMaterial = mat; look.RegisterRenderer(ren);
                 }
-            for (int r = 0; r < 0; r++)
+            // 远景山环：低多边形写意山峰（多峰轮廓 + 淡墨渐层），分三层制造远山虚化
+            var mountRoot = new GameObject("Mountains").transform; mountRoot.SetParent(groundRoot, false);
+            Color[] layers = { new Color(0.60f, 0.65f, 0.65f), new Color(0.52f, 0.58f, 0.59f), new Color(0.46f, 0.52f, 0.54f) };
+            for (int layer = 0; layer < 3; layer++)
             {
-                Vector2 c = GD.RegionCenters[r];
-                var mat = InkGen.TexturedMat("g" + r, InkGen.GroundTex(r), Color.white, new Vector2(3f, 3f));
-                for (int ix = 0; ix < 4; ix++)
-                    for (int iz = 0; iz < 4; iz++)
+                float baseRad = 700f + layer * 95f;
+                int count = 22 - layer * 4;
+                var layerMat = InkGen.Mat("farMtn" + layer, layers[layer]);
+                for (int i = 0; i < count; i++)
+                {
+                    float a = i * Mathf.PI * 2f / count + layer * 0.23f + InkMath.Hash(i, layer, 9) * 0.14f;
+                    float rad = baseRad + InkMath.Hash(i, layer, 3) * 80f;
+                    float h = 70f + InkMath.Hash(i, layer, 7) * 85f + layer * 12f;
+                    float w = 58f + InkMath.Hash(i, layer, 11) * 55f;
+                    var go = ArtModels.MeshObj(mountRoot, "FarMountain", ArtModels.MakeMountainMesh(i + layer * 31, w, h, 12, 6, 0.38f), layerMat,
+                        new Vector3(Mathf.Cos(a) * rad, 0f, Mathf.Sin(a) * rad), Quaternion.Euler(0, i * 41f, 0), Vector3.one);
+                    go.transform.localScale = new Vector3(1f, 1f, 1f);
+                    // 高层远山用更淡的雾色，让远山轮廓在雾中虚化
+                    if (layer == 2)
                     {
-                        var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                        q.name = "Ground_" + r;
-                        q.transform.SetParent(groundRoot, false);
-                        q.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
-                        q.transform.position = new Vector3(c.x + (ix - 1.5f) * cell, 0f, c.y + (iz - 1.5f) * cell);
-                        q.transform.localScale = new Vector3(cell + 0.6f, cell + 0.6f, 1f);
-                        var col = q.GetComponent<Collider>(); if (col != null) Object.Destroy(col);
-                        var ren = q.GetComponent<Renderer>(); ren.sharedMaterial = mat; look.RegisterRenderer(ren);
+                        var mist = InkGen.Mat("farMist", new Color(0.88f, 0.87f, 0.81f, 0.30f));
+                        ArtModels.MeshObj(go.transform, "MistBand", ArtModelsExtra.MakeEllipsoid(w * 1.2f, h * 0.24f, w * 0.9f, 10, 4), mist, new Vector3(0, h * 0.30f, 0), Quaternion.identity, Vector3.one);
                     }
+                }
             }
-            // 世界外围山环（远景剪影）
-            var ring = new GameObject("Mountains").transform; ring.SetParent(groundRoot, false);
-            var farMat = InkGen.Mat("farMountain", new Color(0.52f, 0.58f, 0.59f));
-            for (int i = 0; i < 36; i++)
+            // 中景山丘：散落于六区之间，增强写意山水纵深（少量网格，移动端可控）
+            for (int i = 0; i < 22; i++)
             {
-                float a = i * Mathf.PI * 2f / 36f;
-                float rad = 780f + InkMath.Hash(i, 3, 9) * 90f;
-                float h = 60f + InkMath.Hash(i, 7, 5) * 55f;
-                var m = InkGen.Prim(PrimitiveType.Cylinder, ring, new Vector3(Mathf.Cos(a) * rad, h * 0.35f, Mathf.Sin(a) * rad),
-                    new Vector3(90f, h * 0.5f, 90f), farMat, "FarMountain");
-                var col = m.GetComponent<Collider>(); if (col != null) Object.Destroy(col);
+                float a = i * 0.66f + 0.3f;
+                float rad = 360f + (i % 5) * 42f;
+                float h = 26f + (i % 4) * 9f;
+                Color c = Color.Lerp(new Color(0.50f, 0.58f, 0.57f), new Color(0.72f, 0.78f, 0.76f), (i % 3) * 0.25f);
+                ArtModels.Mountain(mountRoot, "MidHill", i + 17, new Vector3(Mathf.Cos(a) * rad, 0, Mathf.Sin(a) * rad), 34f + (i % 3) * 8f, h, c, new Color(0.85f, 0.88f, 0.87f), i % 4 == 0 ? 0.6f : 0f);
             }
         }
 
         static void BuildSky()
         {
             RenderSettings.fog = true;
-            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogMode = FogMode.Exponential;
+            RenderSettings.fogDensity = .0036f;
             RenderSettings.fogColor = new Color(0.88f, 0.87f, 0.81f);
-            RenderSettings.fogStartDistance = 130f;
-            RenderSettings.fogEndDistance = 480f;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.64f, 0.65f, 0.62f);
+            RenderSettings.ambientLight = new Color(0.66f, 0.67f, 0.64f);
         }
 
         static void BuildHome(InkLook look)
@@ -125,40 +143,67 @@ namespace GuixuMo
             var wall = InkGen.Mat("homeWall", new Color(0.85f, 0.83f, 0.77f));
             var lamp = InkGen.Mat("lamp", new Color(0.92f, 0.74f, 0.48f), 2.2f);
             var rune = InkGen.Mat("rune", new Color(0.70f, 0.30f, 0.25f), 0.8f);
-            InkGen.Prim(PrimitiveType.Cylinder, home, new Vector3(0, 0.10f, 0), new Vector3(14f, 0.10f, 14f), stone);
-            InkGen.Prim(PrimitiveType.Cylinder, home, new Vector3(0, 0.24f, 0), new Vector3(11f, 0.14f, 11f), stone);
-            // 归墟碑
-            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 3.2f, -2.2f), new Vector3(2.4f, 6.4f, 1.1f), dark);
-            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 6.6f, -2.2f), new Vector3(3.0f, 0.5f, 1.6f), dark);
-            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0.55f, 3.3f, -2.78f), new Vector3(0.9f, 3.6f, 0.05f), rune);
-            // 洞府主殿：离墟殿
-            BuildHall(home, new Vector3(0, 0, 22f), 0f, 14f, 9f, 6f, wall, roof, wood);
-            BuildHall(home, new Vector3(-18f, 0, 12f), 30f, 9f, 7f, 5f, wall, roof, wood);
-            BuildHall(home, new Vector3(18f, 0, 12f), -30f, 9f, 7f, 5f, wall, roof, wood);
-            for (int i = 0; i < 6; i++)
+            // 洞府圆台：三层同心石台 + 八方位刻线
+            InkGen.Prim(PrimitiveType.Cylinder, home, new Vector3(0, 0.08f, 0), new Vector3(18f, 0.08f, 18f), stone, "TerraceBase");
+            InkGen.Prim(PrimitiveType.Cylinder, home, new Vector3(0, 0.22f, 0), new Vector3(13f, 0.12f, 13f), stone, "TerraceMid");
+            InkGen.Prim(PrimitiveType.Cylinder, home, new Vector3(0, 0.36f, 0), new Vector3(9f, 0.10f, 9f), InkGen.Mat("homeStoneLight", new Color(0.64f, 0.67f, 0.63f)), "TerraceTop");
+            for (int i = 0; i < 8; i++)
             {
-                float a = i * Mathf.PI * 2f / 6f + 0.5f;
-                Vector3 p = new Vector3(Mathf.Cos(a) * 8.5f, 0, Mathf.Sin(a) * 8.5f);
-                InkGen.Prim(PrimitiveType.Cylinder, home, p + Vector3.up * 1.8f, new Vector3(0.22f, 1.8f, 0.22f), wood);
-                InkGen.Prim(PrimitiveType.Sphere, home, p + Vector3.up * 3.8f, new Vector3(0.5f, 0.65f, 0.5f), lamp);
+                float a = i * Mathf.PI / 4f;
+                var mark = InkGen.Prim(PrimitiveType.Cube, home, new Vector3(Mathf.Cos(a) * 8.42f, 0.191f, Mathf.Sin(a) * 8.42f), new Vector3(0.085f, 0.012f, .74f), dark, "TerraceMark");
+                mark.transform.localRotation = Quaternion.Euler(0, -a * Mathf.Rad2Deg + 90f, 0);
+            }
+            // 归墟碑：碑座、碑身、碑冠、朱砂碑文、两侧石灯
+            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 0.72f, -2.2f), new Vector3(3.4f, 0.7f, 1.9f), stone, "SteleBase");
+            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 3.55f, -2.2f), new Vector3(2.4f, 5.7f, 1.1f), dark, "SteleBody");
+            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 6.65f, -2.2f), new Vector3(3.1f, 0.55f, 1.7f), dark, "SteleCap");
+            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0.42f, 3.6f, -2.79f), new Vector3(0.55f, 3.6f, 0.04f), rune, "SteleCarvingA");
+            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(-0.42f, 3.1f, -2.79f), new Vector3(0.42f, 2.4f, 0.04f), rune, "SteleCarvingB");
+            for (int i = 0; i < 2; i++)
+            {
+                float sx = i == 0 ? -2.4f : 2.4f;
+                InkGen.Prim(PrimitiveType.Cylinder, home, new Vector3(sx, 1.35f, -1.4f), new Vector3(0.26f, 1.35f, 0.26f), wood, "StoneLanternPole");
+                InkGen.Prim(PrimitiveType.Cube, home, new Vector3(sx, 2.9f, -1.4f), new Vector3(0.55f, 0.55f, 0.55f), lamp, "StoneLantern");
+            }
+            // 洞府主殿与配殿：改用精细亭阁（四坡屋顶、飞檐、台基、灯笼）
+            ArtModels.Pavilion(home, new Vector3(0, 0.3f, 25f), 0f, 15f, 9.5f, 6.4f, new Color(0.24f, 0.31f, 0.32f), new Color(0.86f, 0.84f, 0.78f));
+            ArtModels.Pavilion(home, new Vector3(-21f, 0.2f, 12f), 26f, 9f, 7f, 5f, new Color(0.26f, 0.33f, 0.33f), new Color(0.84f, 0.82f, 0.76f));
+            ArtModels.Pavilion(home, new Vector3(21f, 0.2f, 12f), -26f, 9f, 7f, 5f, new Color(0.26f, 0.33f, 0.33f), new Color(0.84f, 0.82f, 0.76f));
+            // 松树与石阶：石阶自洞府台地延伸到主殿
+            for (int i = 0; i < 5; i++)
+                InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 0.12f + i * 0.05f, 2.5f + i * 1.4f), new Vector3(3.2f - i * 0.25f, 0.20f, 1.5f), stone, "PathStep");
+            for (int i = 0; i < 5; i++)
+            {
+                float sx = (i % 2 == 0 ? -1 : 1) * (8f + (i / 2) * 1.8f);
+                PineTree(home, new Vector3(sx, 0.4f, 8f + i * 2.4f), 6.5f + (i % 3), new Color(0.38f, 0.48f, 0.42f));
             }
             look.RegisterTransform(home);
         }
 
         public static void BuildHall(Transform parent, Vector3 pos, float rotY, float w, float d, float h, Material wall, Material roof, Material pillar)
         {
-            var g = new GameObject("Hall").transform; g.SetParent(parent, false);
-            g.localPosition = pos; g.localRotation = Quaternion.Euler(0, rotY, 0);
-            InkGen.Prim(PrimitiveType.Cube, g, new Vector3(0, h * 0.5f, 0), new Vector3(w, h, d), wall);
-            InkGen.Prim(PrimitiveType.Cube, g, new Vector3(0, h * 0.88f, 0), new Vector3(w + 1.6f, h * 0.18f, d + 1.6f), roof);
-            InkGen.Prim(PrimitiveType.Cube, g, new Vector3(0, h * 1.05f, 0), new Vector3(w * 0.72f, h * 0.20f, d * 0.72f), roof);
+            ArtModels.Pavilion(parent, pos, rotY, w, d, h, roof.color, wall.color);
+        }
+
+        /// <summary>松树：三层横展松针云片 + 弯曲主干，写意山水常用意象。</summary>
+        static void PineTree(Transform root, Vector3 p, float h, Color c)
+        {
+            var g = new GameObject("Pine").transform; g.SetParent(root, false); g.localPosition = p;
+            var bark = InkGen.Mat("pineBark" + c.r.ToString("0.00"), Color.Lerp(c, new Color(0.18f, 0.15f, 0.13f), 0.62f));
+            var needle = InkGen.Mat("pineNeedle" + c.r.ToString("0.00") + c.g.ToString("0.00"), c);
             for (int i = 0; i < 4; i++)
             {
-                float sx = (i % 2 == 0 ? -1 : 1) * (w * 0.5f - 0.35f);
-                float sz = (i < 2 ? -1 : 1) * (d * 0.5f + 0.6f);
-                InkGen.Prim(PrimitiveType.Cylinder, g, new Vector3(sx, h * 0.5f, sz), new Vector3(0.45f, h * 0.5f, 0.45f), pillar);
+                var seg = InkGen.Prim(PrimitiveType.Cylinder, g, new Vector3(Mathf.Sin(i * 0.7f) * 0.25f, h * (0.14f + i * 0.24f), 0), new Vector3(0.22f - i * 0.035f, h * 0.15f, 0.22f - i * 0.035f), bark, "Trunk");
+                seg.transform.localRotation = Quaternion.Euler(0, 0, i % 2 == 0 ? 6f : -5f);
             }
-            InkGen.Prim(PrimitiveType.Cube, g, new Vector3(0, 0.35f, -d * 0.5f - 1.5f), new Vector3(w * 0.55f, 0.35f, 2.2f), InkGen.Mat("step", new Color(0.50f, 0.53f, 0.52f)));
+            for (int i = 0; i < 5; i++)
+            {
+                float a = i * 1.35f + 0.4f;
+                float r = 0.6f + (i % 2) * 0.7f;
+                var pad = InkGen.Prim(PrimitiveType.Sphere, g, new Vector3(Mathf.Cos(a) * r, h * (0.60f + (i % 3) * 0.13f), Mathf.Sin(a) * r), new Vector3(1.9f - (i % 2) * 0.5f, 0.26f, 1.7f), needle, "NeedlePad");
+                pad.transform.localRotation = Quaternion.Euler(0, a * 57f, 0);
+            }
+            InkGen.Prim(PrimitiveType.Sphere, g, new Vector3(0, h * 0.95f, 0), new Vector3(1.4f, 0.24f, 1.2f), needle, "NeedleTop");
         }
 
         static void BuildRegion(int r, InkLook look)
@@ -170,64 +215,145 @@ namespace GuixuMo
             Color pale = Color.Lerp(main, new Color(0.90f, 0.88f, 0.82f), 0.42f);
             int seed = 100 + r * 37;
             Vector2 cc = GD.RegionCenters[r];
-            for (int i = 0; i < 46; i++)
+            Vector3 center = new Vector3(cc.x, 0f, cc.y);
+            // 每区主题远景山：多峰组合，松石或雪顶，统一淡墨色调
+            Color farCol = Color.Lerp(main, new Color(0.72f, 0.76f, 0.74f), r == 4 ? 0.35f : 0.55f);
+            Color farTop = Color.Lerp(farCol, new Color(0.90f, 0.90f, 0.86f), 0.45f);
+            int peakCount = r == 3 || r == 5 ? 4 : 3;
+            for (int p = 0; p < peakCount; p++)
+            {
+                float pa = (p * 1.9f + r * 0.8f);
+                Vector3 pp = center + new Vector3(Mathf.Cos(pa) * (78f + p * 12f), 0f, -58f - p * 14f + Mathf.Sin(pa) * 16f);
+                ArtModels.Mountain(root, "ThemeMountain" + p, seed + p * 19, pp, 44f + (p % 2) * 18f, 34f + (p % 3) * 14f, farCol, farTop, r == 4 ? 0.8f : (r == 1 || r == 5 ? 0.35f : 0f));
+            }
+            // 散落地表装饰（数量受控：每区约 26~32 组）
+            int decorCount = 28;
+            for (int i = 0; i < decorCount; i++)
             {
                 float a = InkMath.Hash(i, 1, seed) * Mathf.PI * 2f;
-                float rad = 40f + InkMath.Hash(i, 2, seed) * 120f;
-                if (rad > 150f) rad = 40f + (rad - 150f) * 1.6f;
+                float rad = 38f + InkMath.Hash(i, 2, seed) * 90f;
                 Vector3 p = new Vector3(cc.x + Mathf.Cos(a) * rad, 0f, cc.y + Mathf.Sin(a) * rad);
-                if (new Vector2(p.x, p.z).magnitude < 26f) continue;
+                if (new Vector2(p.x, p.z).magnitude < 28f) continue;
                 float h = InkMath.Hash(i, 3, seed);
-                if (r == 0)
+                switch (r)
                 {
-                    if (h > 0.35f) Bamboo(root, p, 4f + h * 3f, seed + i);
-                    else Rock(root, p, 0.6f + h, 0.5f + h, ink);
-                }
-                else if (r == 1)
-                {
-                    if (h > 0.58f) Rock(root, p, 0.7f + h, 0.8f, ink);
-                    else DeadTree(root, p, 2.4f + h * 2f, ink);
-                }
-                else if (r == 2)
-                {
-                    if (h > 0.7f) RuinPillar(root, p, 2f + h * 4f, ink);
-                    else if (h > 0.4f) Rock(root, p, 0.8f + h, 0.6f, ink);
-                    else DeadTree(root, p, 2.2f + h * 2f, ink);
-                }
-                else if (r == 3)
-                {
-                    if (h > 0.48f) Rock(root, p, 1.2f + h * 1.6f, 1.4f + h, ink);
-                    else RuinPillar(root, p, 1.5f + h * 3f, ink);
-                }
-                else if (r == 4)
-                {
-                    if (h > 0.55f) SnowTree(root, p, 2.2f + h * 2.4f, pale, 1f);
-                    else Rock(root, p, 1.0f + h * 1.2f, 0.8f, pale);
-                }
-                else
-                {
-                    if (h > 0.5f) FloatingShard(root, p, 2f + h * 4f, ink);
-                    else RuinPillar(root, p, 1.5f + h * 3f, ink);
+                    case 0: // 竹海
+                        if (h > 0.30f) Bamboo(root, p, 4.5f + h * 3.5f, seed + i);
+                        else if (h > 0.14f) Rock(root, p, 0.7f + h, 0.6f + h, ink);
+                        else PineTree(root, p, 5f + h * 2f, new Color(0.38f, 0.48f, 0.42f));
+                        break;
+                    case 1: // 寒潭
+                        if (h > 0.62f) Rock(root, p, 0.9f + h, 1.0f, ink);
+                        else if (h > 0.28f) DeadTree(root, p, 2.6f + h * 2f, ink);
+                        else ColdReed(root, p, 1.8f + h * 2f);
+                        break;
+                    case 2: // 废道观
+                        if (h > 0.74f) RuinPillar(root, p, 2.2f + h * 4f, ink);
+                        else if (h > 0.42f) PineTree(root, p, 5f + h * 3f, new Color(0.36f, 0.44f, 0.40f));
+                        else Rock(root, p, 0.9f + h, 0.6f, ink);
+                        break;
+                    case 3: // 石窟
+                        if (h > 0.45f) Rock(root, p, 1.6f + h * 1.8f, 1.8f + h, ink);
+                        else if (h > 0.18f) Rock(root, p, 0.8f + h, 0.8f, ink);
+                        else RuinPillar(root, p, 1.5f + h * 3f, ink);
+                        break;
+                    case 4: // 雪岭
+                        if (h > 0.58f) SnowTree(root, p, 2.6f + h * 3f, pale, 1f);
+                        else if (h > 0.22f) Rock(root, p, 1.1f + h * 1.2f, 0.9f, pale);
+                        else PineTree(root, p, 4.2f + h * 2f, Color.Lerp(pale, new Color(0.45f, 0.56f, 0.50f), 0.55f));
+                        break;
+                    default: // 归墟
+                        if (h > 0.5f) FloatingShard(root, p, 2f + h * 4f, ink);
+                        else RuinPillar(root, p, 1.5f + h * 3f, ink);
+                        break;
                 }
             }
-            Vector3 center = new Vector3(cc.x, 0f, cc.y);
-            // 每区 1 个主题地标
-            if (r == 0) { for (int i = 0; i < 5; i++) Bamboo(root, center + new Vector3(-26f + i * 13f, 0, -20f), 9f + (i % 2) * 2f, seed + 50 + i, 1.5f); }
-            else if (r == 1)
+            switch (r)
             {
-                var w = InkGen.Prim(PrimitiveType.Cylinder, root, center + new Vector3(-20f, 0.03f, -28f), new Vector3(34f, 0.04f, 22f), InkGen.Mat("water", new Color(0.42f, 0.58f, 0.62f), 0.2f));
-                w.GetComponent<Renderer>().enabled = true;
+                case 0: // 竹海地标：竹径、竹亭、溪石与松
+                    for (int i = 0; i < 7; i++) Bamboo(root, center + new Vector3(-30f + i * 10f, 0, -22f + (i % 2) * 2f), 8.5f + (i % 3) * 1.6f, seed + 50 + i, 1.5f);
+                    ArtModels.Pavilion(root, center + new Vector3(14f, 0, -30f), 18f, 6f, 5f, 4f, new Color(0.25f, 0.32f, 0.32f), new Color(0.86f, 0.84f, 0.78f));
+                    StreamRockLine(root, center + new Vector3(-8f, 0, -12f), 14f, ink);
+                    break;
+                case 1: // 寒潭：水面、孤舟、断桥、枯树
+                    InkGen.Prim(PrimitiveType.Cylinder, root, center + new Vector3(-18f, 0.03f, -28f), new Vector3(34f, 0.04f, 22f), InkGen.Mat("water", new Color(0.42f, 0.58f, 0.62f), 0.2f), "Lake");
+                    ArtModelsExtra.BuildBoat(root, center + new Vector3(-14f, 0.10f, -27f), 28f);
+                    RuinBridge(root, center + new Vector3(4f, 0, -22f), 12f, ink);
+                    for (int i = 0; i < 3; i++) DeadTree(root, center + new Vector3(-28f + i * 11f, 0, -36f), 5.2f + i, ink);
+                    break;
+                case 2: // 废道观：主殿、残墙、香炉、古碑、松
+                    ArtModels.Pavilion(root, center + new Vector3(-18f, 0, -36f), 12f, 12f, 8f, 5f, new Color(0.27f, 0.28f, 0.27f), new Color(0.74f, 0.70f, 0.62f));
+                    for (int i = 0; i < 5; i++) RuinPillar(root, center + new Vector3(-34f + i * 8f, 0, -20f), 2.4f + (i % 3) * 1.5f, ink);
+                    IncenseBurner(root, center + new Vector3(-8f, 0, -24f));
+                    for (int i = 0; i < 3; i++) PineTree(root, center + new Vector3(4f + i * 9f, 0, -34f - (i % 2) * 5f), 6f + i * 1.2f, new Color(0.36f, 0.45f, 0.40f));
+                    break;
+                case 3: // 石窟：巨岩阵、石阶、石柱
+                    for (int i = 0; i < 5; i++) Rock(root, center + new Vector3(-24f + i * 12f, 0, -40f - (i % 2) * 5f), 3.6f + (i % 2), 3.0f + i * 0.3f, ink);
+                    for (int i = 0; i < 6; i++) RuinPillar(root, center + new Vector3(-5f, 0, -10f - i * 3.2f), 1.8f + (i % 2), ink);
+                    break;
+                case 4: // 雪岭：雪松林、冰湖、断崖
+                    for (int i = 0; i < 5; i++) SnowTree(root, center + new Vector3(-24f + i * 11f, 0, -34f - (i % 2) * 4f), 6.5f + (i % 3) * 1.2f, Color.Lerp(pale, Color.white, 0.65f), 1.5f);
+                    InkGen.Prim(PrimitiveType.Cylinder, root, center + new Vector3(16f, 0.03f, -24f), new Vector3(22f, 0.04f, 15f), InkGen.Mat("ice", new Color(0.74f, 0.82f, 0.85f), 0.25f), "IceLake");
+                    for (int i = 0; i < 4; i++) Rock(root, center + new Vector3(-30f + i * 7f, 0, -22f), 2.6f + (i % 2), 2.2f, pale);
+                    break;
+                default: // 归墟：浮空残岛、墨漩涡、残柱
+                    for (int i = 0; i < 5; i++)
+                        FloatingShard(root, center + new Vector3(Mathf.Cos(i * 1.3f) * 24f, 0, Mathf.Sin(i * 1.3f) * 24f), 2.5f + (i % 3) * 1.4f, ink);
+                    InkGen.Prim(PrimitiveType.Cylinder, root, center, new Vector3(58f, 0.03f, 58f), InkGen.Mat("vortex", new Color(0.30f, 0.35f, 0.38f), 0.15f), "Vortex");
+                    for (int i = 0; i < 8; i++)
+                    {
+                        float a = i * Mathf.PI / 4f;
+                        RuinPillar(root, center + new Vector3(Mathf.Cos(a) * 18f, 0, Mathf.Sin(a) * 18f), 2.8f + (i % 3) * 1.2f, ink);
+                    }
+                    break;
             }
-            else if (r == 2) BuildHall(root, center + new Vector3(-18f, 0, -36f), 12f, 12f, 8f, 5f, InkGen.Mat("ruinWall", new Color(0.72f, 0.68f, 0.60f)), InkGen.Mat("ruinRoof", new Color(0.27f, 0.28f, 0.27f)), InkGen.Mat("ruinPillarMat", new Color(0.36f, 0.33f, 0.30f)));
-            else if (r == 3) { for (int i = 0; i < 4; i++) Rock(root, center + new Vector3(-20f + i * 14f, 0, -40f), 4f + (i % 2), 3.2f, ink); }
-            else if (r == 4) { for (int i = 0; i < 3; i++) SnowTree(root, center + new Vector3(-18f + i * 18f, 0, -34f), 7f + i, Color.Lerp(pale, Color.white, 0.6f), 1.5f); }
-            else
+        }
+
+        static void StreamRockLine(Transform root, Vector3 center, float len, Color c)
+        {
+            for (int i = 0; i < 8; i++)
             {
-                for (int i = 0; i < 5; i++)
-                    FloatingShard(root, center + new Vector3(Mathf.Cos(i * 1.3f) * 24f, 0, Mathf.Sin(i * 1.3f) * 24f), 2.5f + (i % 3) * 1.4f, ink);
-                var swirl = InkGen.Prim(PrimitiveType.Cylinder, root, center, new Vector3(58f, 0.03f, 58f), InkGen.Mat("vortex", new Color(0.30f, 0.35f, 0.38f), 0.15f));
-                swirl.name = "Vortex";
+                float t = i / 7f;
+                Rock(root, center + new Vector3((t - 0.5f) * len, 0, Mathf.Sin(t * 5f) * 1.6f), 0.6f + (i % 3) * 0.25f, 0.45f + (i % 2) * 0.2f, c);
             }
+        }
+
+        static void RuinBridge(Transform root, Vector3 p, float len, Color c)
+        {
+            var g = new GameObject("Bridge").transform; g.SetParent(root, false); g.localPosition = p;
+            var wood = InkGen.Mat("bridgeWood" + c.r.ToString("0.00"), Color.Lerp(c, new Color(0.28f, 0.24f, 0.22f), 0.5f));
+            for (int i = 0; i < 6; i++)
+                InkGen.Prim(PrimitiveType.Cube, g, new Vector3((i - 2.5f) * (len / 6f), 0.55f + Mathf.Sin(i * 0.5f) * 0.15f, 0), new Vector3(len / 6f - 0.1f, 0.16f, 2.2f), wood, "Deck");
+            for (int i = 0; i < 4; i++)
+                for (int k = 0; k < 2; k++)
+                    InkGen.Prim(PrimitiveType.Cube, g, new Vector3((i - 1.5f) * (len / 3.4f), 0.85f, k == 0 ? -1.05f : 1.05f), new Vector3(0.12f, 0.55f, 0.12f), wood, "RailPost");
+        }
+
+        static void ColdReed(Transform root, Vector3 p, float h)
+        {
+            var g = new GameObject("Reed").transform; g.SetParent(root, false); g.localPosition = p;
+            var mat = InkGen.Mat("reed", new Color(0.46f, 0.52f, 0.44f));
+            for (int i = 0; i < 3; i++)
+            {
+                var s = InkGen.Prim(PrimitiveType.Cube, g, new Vector3((i - 1) * 0.16f, h * 0.5f, (i % 2) * 0.14f), new Vector3(0.05f, h, 0.05f), mat, "ReedStalk");
+                s.transform.localRotation = Quaternion.Euler((i - 1) * 6f, 0, (i - 1) * 8f);
+            }
+        }
+
+        static void IncenseBurner(Transform root, Vector3 p)
+        {
+            var g = new GameObject("IncenseBurner").transform; g.SetParent(root, false); g.localPosition = p;
+            var bronze = InkGen.Mat("burnerBronze", new Color(0.32f, 0.36f, 0.34f));
+            var ember = InkGen.Mat("burnerEmber", new Color(0.86f, 0.52f, 0.32f), 1.5f);
+            for (int i = 0; i < 3; i++)
+            {
+                float a = i * Mathf.PI * 2f / 3f;
+                InkGen.Prim(PrimitiveType.Cylinder, g, new Vector3(Mathf.Cos(a) * 0.45f, 0.35f, Mathf.Sin(a) * 0.45f), new Vector3(0.12f, 0.35f, 0.12f), bronze, "BurnerLeg");
+            }
+            InkGen.Prim(PrimitiveType.Cylinder, g, new Vector3(0, 0.85f, 0), new Vector3(1.15f, 0.35f, 1.15f), bronze, "BurnerBody");
+            InkGen.Prim(PrimitiveType.Cylinder, g, new Vector3(0, 1.25f, 0), new Vector3(0.72f, 0.10f, 0.72f), ember, "BurnerEmber");
+            for (int i = 0; i < 3; i++)
+                InkGen.Prim(PrimitiveType.Sphere, g, new Vector3((i - 1) * 0.22f, 1.55f + i * 0.12f, 0), new Vector3(0.30f - i * 0.05f, 0.42f, 0.30f - i * 0.05f), InkGen.Mat("smoke", new Color(0.84f, 0.86f, 0.84f, 0.25f)), "Smoke");
         }
 
         static void Bamboo(Transform root, Vector3 p, float h, int seed, float thick = 1f)

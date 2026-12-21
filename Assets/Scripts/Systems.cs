@@ -64,6 +64,42 @@ namespace GuixuMo
             SaveAll();
         }
 
+        /// <summary>炼器·材料随机炼器：投入矿材/灵尘，随机部位、随机品质，产出可重铸词缀的装备。</summary>
+        public void ForgeRandomFromMaterials()
+        {
+            int oreCost = 3 + Data.forgeLevel, dustCost = 18 + Data.forgeLevel * 8;
+            if (Data.ore < oreCost || Data.dust < dustCost) { Feedback("材料不足：矿材" + oreCost + " 灵尘" + dustCost); return; }
+            Data.ore -= oreCost; Data.dust -= dustCost;
+            int q = 0;
+            float r = Random.value * 100f - Data.forgeLevel * 6f;
+            q = r < 6f ? 4 : r < 22f ? 3 : r < 50f ? 2 : r < 82f ? 1 : 0;
+            var it = Items.Generate(Data, CurrentIlvl(), Data.forgeLevel, q, -1, -1);
+            if (Data.inventory.Count >= 80) { Data.dust += 20; Feedback("背包已满，装备分解为灵尘 +20"); SaveAll(); return; }
+            Items.AddItem(Data, it);
+            Feedback("炼器炉开：得 " + Items.QualityLabel(it) + "「" + it.name + "」，可在器坊重铸词缀");
+            SaveAll();
+        }
+
+        /// <summary>炼器·重铸全部词缀：消耗灵尘与矿材，重新随机洗出全部词缀（品质与基础属性不变）。</summary>
+        public void RerollAllAffixes(int uid)
+        {
+            var it = Items.FindItem(Data, uid); if (it == null) { Feedback("未选择装备"); return; }
+            if (it.affixes == null || it.affixes.Count == 0) { Feedback("该装备没有可重铸词缀"); return; }
+            int cost = 18 + it.quality * 8 + it.ilvl * 2;
+            int oreCost = 1 + it.quality / 2;
+            if (Data.dust < cost || Data.ore < oreCost) { Feedback("材料不足：灵尘" + cost + " 矿材" + oreCost); return; }
+            Data.dust -= cost; Data.ore -= oreCost;
+            for (int i = 0; i < it.affixes.Count; i++)
+            {
+                int t = Random.Range(0, 16);
+                float v = Items.RandValue(t, it.quality, it.ilvl, Random.Range(0, 99999));
+                it.affixes[i] = new Affix { type = t, value = v };
+            }
+            ApplyStats(false);
+            Feedback("词缀已重铸：" + it.name + " 重新获得 " + it.affixes.Count + " 条随机词缀");
+            SaveAll();
+        }
+
         public int RefineCost(ItemData it) { return 8 + it.refine * 3 + (Data.forgeLevel == 0 ? 4 : Data.forgeLevel == 1 ? 2 : 0); }
         public void RefineItem(int uid)
         {

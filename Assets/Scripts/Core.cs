@@ -23,6 +23,7 @@ namespace GuixuMo
         public int setId = -1;
         public bool locked;
         public int baseAtk, baseHp, baseDef;
+        public int artifactId = -1;
         public List<Affix> affixes = new List<Affix>();
         public List<int> legendary = new List<int>();
 
@@ -31,7 +32,7 @@ namespace GuixuMo
             var c = new ItemData();
             c.uid = uid; c.name = name; c.slot = slot; c.quality = quality; c.ilvl = ilvl;
             c.realmReq = realmReq; c.refine = refine; c.setId = setId; c.locked = locked;
-            c.baseAtk = baseAtk; c.baseHp = baseHp; c.baseDef = baseDef;
+            c.baseAtk = baseAtk; c.baseHp = baseHp; c.baseDef = baseDef; c.artifactId = artifactId;
             c.affixes = new List<Affix>();
             if (affixes != null) for (int i = 0; i < affixes.Count; i++) c.affixes.Add(new Affix { type = affixes[i].type, value = affixes[i].value });
             c.legendary = new List<int>();
@@ -43,7 +44,7 @@ namespace GuixuMo
     [System.Serializable]
     public class SaveData
     {
-        public int version = 2;
+        public int version = 3;
         public bool hasSave = false;
         public int mainRoot = 0;
         public int mainPurity = 80;
@@ -53,9 +54,10 @@ namespace GuixuMo
         public int stage = 0;
         public float qi = 0f;
         public int stones = 120, dust = 60, celestial = 0, ore = 6, herb = 6, essences = 0, pages = 2, tokens = 1;
-        public int[] pills = new int[10 * 4];
+        public int[] pills = new int[13 * 4];
         public int poison = 0;
         public int attrPillsTaken = 0;
+        public int breakthroughFails = 0;
         public int bonusAtk = 0, bonusHp = 0;
         public float bonusCrit = 0f, bonusCdr = 0f;
         public int bonusLuck = 0;
@@ -63,6 +65,7 @@ namespace GuixuMo
         public int attrTakenRealm = 0;
         public int qualityTier = 1;
         public long luckBuffUntil = 0;
+        public long buffAtkUntil = 0, buffDefUntil = 0, buffCritUntil = 0, buffDodgeUntil = 0;
         public ItemData[] equipment = new ItemData[6];
         public List<ItemData> inventory = new List<ItemData>();
         public int artifactMask = 0;
@@ -98,7 +101,12 @@ namespace GuixuMo
             if (inventory == null) inventory = new List<ItemData>();
             if (subRoots == null || subRoots.Length != 2) subRoots = new int[2];
             if (subPurity == null || subPurity.Length != 2) subPurity = new int[2];
-            if (pills == null || pills.Length != 40) pills = new int[40];
+            if (pills == null || pills.Length != 13 * 4)
+            {
+                var np = new int[13 * 4];
+                if (pills != null) for (int i = 0; i < Mathf.Min(pills.Length, np.Length); i++) np[i] = pills[i];
+                pills = np;
+            }
             if (artifactLevels == null || artifactLevels.Length != 6) artifactLevels = new int[6];
             if (activeSlots == null || activeSlots.Length != 3) activeSlots = new int[3] { 0, -1, -1 };
             if (passiveSlots == null || passiveSlots.Length != 4) passiveSlots = new int[4] { 5, -1, -1, -1 };
@@ -117,11 +125,35 @@ namespace GuixuMo
             }
             if (stage < 0) stage = 0; if (stage > 19) stage = 19;
             if (nextUid < 1) nextUid = 1;
+            if (version < 3)
+            {
+                // v2 -> v3 迁移：旧槽位 0兵刃 1法冠 2法袍 3履 4/5佩饰 -> 新 0头 1衣 2裤 3武器 4饰品 5法宝
+                // 旧装备没有法宝槽，直接映射到新部位并对旧品质 5（仙品）折叠到 4（天品·橙）
+                var nem = new ItemData[6];
+                if (equipment != null)
+                {
+                    if (equipment[0] != null) { equipment[0].slot = 3; nem[3] = equipment[0]; }
+                    if (equipment[1] != null) { equipment[1].slot = 0; nem[0] = equipment[1]; }
+                    if (equipment[2] != null) { equipment[2].slot = 1; nem[1] = equipment[2]; }
+                    if (equipment[3] != null) { equipment[3].slot = 2; nem[2] = equipment[3]; }
+                    if (equipment[4] != null) { equipment[4].slot = 4; nem[4] = equipment[4]; }
+                    if (equipment[5] != null) nem[5] = equipment[5]; // 新法宝槽（旧版本通常为空）
+                }
+                foreach (var it in inventory) if (it != null && it.slot <= 4) { it.slot = it.slot == 0 ? 3 : (it.slot == 1 ? 0 : (it.slot == 2 ? 1 : (it.slot == 3 ? 2 : 4))); }
+                equipment = nem;
+                if (subCount == 0 && subRoots[0] == 0 && subRoots[1] == 0 && subPurity[0] == 0) { /* 旧档保留无副灵根 */ }
+                DataMigrationNote = true;
+                version = 3;
+            }
         }
+        [System.NonSerialized] public bool DataMigrationNote;
         static void FixBool(ref bool[] arr, int len) { if (arr == null || arr.Length != len) arr = new bool[len]; }
         static void FixItem(ItemData it)
         {
             if (it.name == null) it.name = "";
+            if (it.artifactId < -1 || it.artifactId > 5) it.artifactId = -1;
+            if (it.quality < 0) it.quality = 0;
+            if (it.quality > 4) it.quality = 4;
             if (it.affixes == null) it.affixes = new List<Affix>();
             if (it.legendary == null) it.legendary = new List<int>();
         }
@@ -132,20 +164,10 @@ namespace GuixuMo
         const string Key = "guixu_mo_save_v2";
         public static SaveData Load()
         {
-            try
-            {
-                string j = PlayerPrefs.GetString(Key, "");
-                if (string.IsNullOrEmpty(j)) return new SaveData();
-                var d = JsonUtility.FromJson<SaveData>(j);
-                if (d == null) return new SaveData();
-                d.Normalize();
-                return d;
-            }
-            catch (System.Exception e)
-            {
-                UnityEngine.Debug.LogError("[GuixuMo] SaveSystem.Load failed, using fresh save: " + e);
-                return new SaveData();
-            }
+            string j = PlayerPrefs.GetString(Key, "");
+            if (string.IsNullOrEmpty(j)) return new SaveData();
+            try { var d = JsonUtility.FromJson<SaveData>(j); if (d == null) return new SaveData(); d.Normalize(); return d; }
+            catch { return new SaveData(); }
         }
         public static void Save(SaveData d)
         {
@@ -182,14 +204,15 @@ namespace GuixuMo
 
     public static class GD
     {
-        public static readonly string[] QualityNames = { "凡品", "灵品", "玄品", "地品", "天品", "仙品" };
+        public static readonly string[] QualityNames = { "凡品·白", "灵品·绿", "玄品·蓝", "地品·紫", "天品·橙" };
+        public static readonly string[] QualityShort = { "白", "绿", "蓝", "紫", "橙" };
         public static readonly Color[] QualityColors =
         {
             new Color(0.90f,0.88f,0.83f), new Color(0.55f,0.70f,0.53f), new Color(0.47f,0.63f,0.75f),
-            new Color(0.67f,0.54f,0.78f), new Color(0.86f,0.62f,0.36f), new Color(0.82f,0.38f,0.33f)
+            new Color(0.67f,0.54f,0.78f), new Color(0.88f,0.64f,0.36f)
         };
-        public static readonly string[] SlotNames = { "兵刃", "法冠", "法袍", "履", "佩饰一", "佩饰二" };
-        public static readonly string[] SlotBaseNames = { "兵刃", "法冠", "法袍", "履", "佩饰" };
+        public static readonly string[] SlotNames = { "头", "衣", "裤", "武器", "饰品", "法宝" };
+        public static readonly string[] SlotBaseNames = { "头", "衣", "裤", "武器", "饰品", "法宝" };
         public static readonly string[] ElemNames = { "金", "木", "水", "火", "土" };
         public static readonly Color[] ElemColors =
         {
@@ -218,7 +241,7 @@ namespace GuixuMo
             new Color(0.78f, 0.83f, 0.80f), new Color(0.74f, 0.82f, 0.84f), new Color(0.80f, 0.79f, 0.74f),
             new Color(0.56f, 0.60f, 0.60f), new Color(0.86f, 0.89f, 0.90f), new Color(0.36f, 0.41f, 0.44f)
         };
-        public static readonly string[] StatNames = { "攻击", "气血", "防御", "会心", "会伤", "冷却缩减", "回灵", "运势", "对精英伤害", "金系伤害", "木系伤害", "水系伤害", "火系伤害", "土系伤害" };
+        public static readonly string[] StatNames = { "攻击", "气血", "防御", "暴击", "暴伤", "冷却缩减", "灵气恢复", "运势", "对精英伤害", "金系伤害", "木系伤害", "水系伤害", "火系伤害", "土系伤害", "遁光冷却", "功法增伤" };
         public static readonly string[] LegendaryNames = { "遁光充能", "剑阵回响", "浴血归元", "法宝共鸣", "御风墨盾" };
         public static readonly string[] LegendaryDescs =
         {
@@ -227,7 +250,7 @@ namespace GuixuMo
         };
         public static readonly string[] SetNames = { "青冥剑主", "玄水行者", "磐石岳主" };
         public static readonly string[] SetBonuses = { "2件：金系伤害 +12%", "2件：冷却缩减 +8%", "2件：防御 +20%，气血 +10%" };
-        public static readonly string[] PillNames = { "回春丹", "聚灵丹", "筑基丹", "金丹丹", "元婴丹", "化神丹", "洗髓丹", "五行丹", "天象丹", "还魂丹" };
+        public static readonly string[] PillNames = { "回春丹", "聚灵丹", "筑基丹", "金丹丹", "元婴丹", "化神丹", "洗髓丹", "五行丹", "天象丹", "还魂丹", "攻元丹", "玄甲丹", "天机丹" };
         public static readonly string[] PillQualityNames = { "下品", "中品", "上品", "极品" };
         public static readonly float[] PillQualityMult = { 0.8f, 1f, 1.2f, 1.5f };
         public static readonly LegendaryDef[] Legendaries =
@@ -279,7 +302,10 @@ namespace GuixuMo
             new RecipeDef { pill = 6, herb = 15, stones = 200 },
             new RecipeDef { pill = 7, herb = 20, celestial = 3, stones = 300 },
             new RecipeDef { pill = 8, herb = 12, stones = 150 },
-            new RecipeDef { pill = 9, herb = 8, celestial = 1, stones = 100 }
+            new RecipeDef { pill = 9, herb = 8, celestial = 1, stones = 100 },
+            new RecipeDef { pill = 10, herb = 12, ore = 3, stones = 160 },
+            new RecipeDef { pill = 11, herb = 12, ore = 5, stones = 160 },
+            new RecipeDef { pill = 12, herb = 10, celestial = 1, stones = 180 }
         };
 
         public static int Major(int stage) { return Mathf.Clamp(stage / 4, 0, 4); }
@@ -334,6 +360,17 @@ namespace GuixuMo
             return true;
         }
         public static bool IsLuckBuff(SaveData d) { return Items.IsLuckBuff(d); }
+        public static string RootGrade(int purity) { return purity >= 90 ? "天" : purity >= 80 ? "上" : purity >= 70 ? "良" : "凡"; }
+        public static string SubGrade(int purity) { return purity >= 45 ? "上" : purity >= 35 ? "良" : "凡"; }
+        public static bool BuffActive(long untilMs) { return untilMs > System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
+        public static void CleanBuffs(SaveData d)
+        {
+            long now = System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (d.buffAtkUntil < now) d.buffAtkUntil = 0;
+            if (d.buffDefUntil < now) d.buffDefUntil = 0;
+            if (d.buffCritUntil < now) d.buffCritUntil = 0;
+            if (d.buffDodgeUntil < now) d.buffDodgeUntil = 0;
+        }
         public static string StatValueText(int type, float v)
         {
             switch (type)
@@ -341,9 +378,44 @@ namespace GuixuMo
                 case 0: case 1: case 2: case 6:
                     return StatNames[type] + " +" + v.ToString("0.#");
                 default:
-                    if (type == 4) return StatNames[type] + " +" + v.ToString("0.#") + "%";
                     return StatNames[type] + " +" + v.ToString("0.#") + "%";
             }
+        }
+    }
+
+    /// <summary>灵根随机生成：主灵根 1 个（纯度 60~100），副灵根 0~2 个（纯度 20~50）。</summary>
+    public static class SpiritRoots
+    {
+        public static void Roll(SaveData d, int wishMain = -1)
+        {
+            // 主灵根随机：祈愿灵根权重×1.8，其余等权
+            float total = 0f; float[] w = new float[5];
+            for (int i = 0; i < 5; i++) { w[i] = (i == wishMain) ? 1.8f : 1f; total += w[i]; }
+            float r = UnityEngine.Random.value * total; int main = 0;
+            for (int i = 0; i < 5; i++) { r -= w[i]; if (r <= 0f) { main = i; break; } }
+            d.mainRoot = main;
+            // 三角分布纯度，均值约 80；10% 概率为天品（90+）
+            float p = (UnityEngine.Random.value + UnityEngine.Random.value) * 0.5f; // 0~1，偏向 0.5
+            d.mainPurity = Mathf.Clamp(Mathf.RoundToInt(60f + p * 40f + (UnityEngine.Random.value < 0.10f ? 10f : 0f)), 55, 100);
+            float subRoll = UnityEngine.Random.value;
+            d.subCount = subRoll < 0.25f ? 0 : (subRoll < 0.78f ? 1 : 2);
+            int pool = 0; int[] perm = { 0, 1, 2, 3, 4 };
+            for (int i = 4; i > 0; i--) { int j = UnityEngine.Random.Range(0, i + 1); int t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+            for (int i = 0; i < d.subCount; i++)
+            {
+                int e = perm[pool]; if (e == main) { pool++; e = perm[pool]; }
+                pool++;
+                d.subRoots[i] = e;
+                d.subPurity[i] = UnityEngine.Random.Range(20, 51);
+            }
+            if (d.subCount < 2) { d.subRoots[1] = main; d.subPurity[1] = 0; }
+        }
+
+        public static string Summary(SaveData d)
+        {
+            string s = "主「" + GD.ElemNames[d.mainRoot] + "」" + GD.RootGrade(d.mainPurity) + "(" + d.mainPurity + ")";
+            for (int i = 0; i < d.subCount; i++) s += " · 副「" + GD.ElemNames[d.subRoots[i]] + "」" + GD.SubGrade(d.subPurity[i]) + "(" + d.subPurity[i] + ")";
+            return s;
         }
     }
 

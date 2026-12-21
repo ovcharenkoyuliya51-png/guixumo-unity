@@ -7,7 +7,7 @@ namespace GuixuMo
     /// <summary>装备生成、属性计算、穿戴/分解/强化与掉落规则。</summary>
     public static class Items
     {
-        public static readonly string[] SlotNames = { "兵刃", "法冠", "法袍", "履", "佩饰" };
+        public static readonly string[] SlotNames = { "头", "衣", "裤", "武器", "饰品", "法宝" };
 
         public static int AddItem(SaveData d, ItemData it)
         {
@@ -58,38 +58,35 @@ namespace GuixuMo
         };
         static readonly string[][] Nouns =
         {
-            new[] { "剑", "刀", "枪", "尺", "刺", "笔" },
             new[] { "冠", "巾", "簪", "笠", "额饰" },
-            new[] { "袍", "衣", "衫", "氅", "道衣" },
-            new[] { "履", "靴", "履", "踏云鞋", "鹿皮靴" },
-            new[] { "佩", "玉", "环", "坠", "令" }
+            new[] { "袍", "道衣", "氅", "衫", "法衣" },
+            new[] { "裤", "裙", "裳", "下裳", "行裤" },
+            new[] { "剑", "刀", "枪", "尺", "刺", "笔" },
+            new[] { "佩", "玉", "环", "坠", "令" },
+            new[] { "钟", "镜", "珠", "印", "塔" }
         };
 
+        // 稀有度：0白 20% / 1绿 35% / 2蓝 27% / 3紫 13% / 4橙 5%（受灵根品质、秘境层数、BOSS、精英修正）
         public static int RollQuality(SaveData d, int region, bool boss, bool isElite, bool treasure)
         {
-            // 基础权重 白55 绿28 蓝11.5 紫4.5 橙0.95 红0.05
             float regionBonus = Mathf.Clamp(region, 0, 5) * 0.35f;
             float luck = 1f + (d.bonusLuck + (IsLuckBuff(d) ? 20 : 0)) * 0.01f;
             if (luck > 2f) luck = 2f;
-            float[] w = new float[6];
-            w[0] = 55f; w[1] = 28f * luck + regionBonus * 4f; w[2] = 11.5f * luck + regionBonus * 6f;
-            w[3] = 4.5f * luck + regionBonus * 4f; w[4] = 0.95f * luck + regionBonus * 1.4f + (boss ? 1.2f : 0f) + (treasure ? 0.8f : 0f);
-            w[5] = 0.05f * luck + regionBonus * 0.15f + (boss ? 0.15f : 0f);
-            // 大境界保底
+            float[] w = new float[5];
+            w[0] = 20f; w[1] = 35f * luck + regionBonus * 2f; w[2] = 27f * luck + regionBonus * 5f;
+            w[3] = 13f * luck + regionBonus * 4f; w[4] = 5f * luck + regionBonus * 2f + (boss ? 5f : 0f) + (treasure ? 3f : 0f);
+            if (isElite) { w[2] += 3f; w[3] += 2f; }
+            // 突破失败补偿：下一次突破前掉落权重微增
+            if (d.breakthroughFails > 0) { w[3] += d.breakthroughFails * 1.5f; w[4] += d.breakthroughFails * 1.2f; }
             int major = GD.Major(d.stage);
-            if (major == 0) { w[4] *= 0.1f; w[5] = 0f; }
-            if (major == 1) { w[4] *= 0.35f; w[5] *= 0.15f; }
-            if (region >= 4) { w[4] *= 1.3f; }
-            if (isElite) { w[2] += 4f; w[3] += 0.8f; }
-            int total = 0; for (int i = 0; i < 6; i++) total += Mathf.Max(1, Mathf.RoundToInt(w[i] * 100f));
+            if (major == 0) { w[4] *= 0.25f; }
+            if (major == 1) { w[4] *= 0.55f; }
+            if (region >= 4) { w[4] *= 1.25f; }
+            int[] wi = new int[5]; int total = 0;
+            for (int i = 0; i < 5; i++) { wi[i] = Mathf.Max(1, Mathf.RoundToInt(w[i] * 100f)); total += wi[i]; }
             int roll = Mathf.FloorToInt(InkMath.Hash(boss ? 17 : 13, UnityEngine.Random.Range(0, 100000), 5) * total);
-            if (roll < 0) roll = 0;
             int acc = 0;
-            for (int i = 0; i < 6; i++)
-            {
-                acc += Mathf.Max(1, Mathf.RoundToInt(w[i] * 100f));
-                if (roll < acc) return i;
-            }
+            for (int i = 0; i < 5; i++) { acc += wi[i]; if (roll < acc) return i; }
             return 0;
         }
 
@@ -112,64 +109,85 @@ namespace GuixuMo
                 case 5: baseV = 0.8f + ilvl * 0.06f; break;
                 case 6: baseV = 6f + ilvl * 0.4f; break;
                 case 7: baseV = 2f + ilvl * 0.15f; break;
+                case 14: baseV = 1.0f + ilvl * 0.05f; break;
+                case 15: baseV = 1.2f + ilvl * 0.08f; break;
                 default: baseV = 1.2f + ilvl * 0.10f; break;
             }
             float spread = 0.8f + InkMath.Hash(rng, 3, 11) * 0.4f;
             float qMult = 1f + quality * 0.16f;
-            float cap = type == 5 ? 12f : (type == 3 ? 8f : 999f);
+            float cap = 12f;
+            if (type == 3) cap = 8f;
+            if (type == puddingDodge) cap = 8f;
+            if (type == puddingSkill) cap = 12f;
+            float mul = type == 0 ? 1f : 1f; // 攻击为固定值，其它为百分比
             return Mathf.Min(cap, Mathf.Round(baseV * spread * qMult * 10f) / 10f);
         }
+        const int puddingDodge = 14;
+        const int puddingSkill = 15;
 
         public static ItemData Generate(SaveData d, int ilvl, int ilvlBonus, int quality)
         {
+            return Generate(d, ilvl, ilvlBonus, quality, -1, -1);
+        }
+
+        /// <summary>生成一件装备。slotOverride=-1 随机；artifactId=-1 非法宝；quality 0~4。</summary>
+        public static ItemData Generate(SaveData d, int ilvl, int ilvlBonus, int quality, int slotOverride, int artifactId)
+        {
             int major = GD.Major(d.stage);
-            int slot = UnityEngine.Random.Range(0, 6);
-            int fixedSlot = slot >= 4 ? 4 : slot;
+            int slot = slotOverride >= 0 ? Mathf.Clamp(slotOverride, 0, 5) : UnityEngine.Random.Range(0, 6);
             var it = new ItemData();
-            it.slot = slot; it.ilvl = ilvl; it.quality = Mathf.Clamp(quality, 0, 5);
-            it.realmReq = major;
-            it.setId = -1;
-            it.name = Pick(d, UnityEngine.Random.Range(0, 9999), Prefix) + Pick(d, UnityEngine.Random.Range(0, 9999), Nouns[slot >= 4 ? 4 : slot]);
-            it.baseAtk = Mathf.RoundToInt((fixedSlot == 0 ? 12f : 5f) * (1f + ilvl * 0.16f)) + UnityEngine.Random.Range(0, 3);
-            it.baseHp = Mathf.RoundToInt((fixedSlot == 2 ? 80f : 36f) * (1f + ilvl * 0.15f));
-            it.baseDef = Mathf.RoundToInt((fixedSlot == 1 || fixedSlot == 3 ? 8f : 4f) * (1f + ilvl * 0.14f));
-            int randomCount = it.quality == 0 ? 0 : it.quality == 1 ? 1 : it.quality == 2 ? 2 : it.quality == 3 ? 3 : it.quality == 4 ? 3 : 4;
-            if (it.quality >= 5) randomCount = 4;
-            // 主灵根偏向：约一半随机词缀偏主灵根
+            it.slot = slot; it.ilvl = ilvl; it.quality = Mathf.Clamp(quality, 0, 4);
+            it.realmReq = major; it.setId = -1; it.artifactId = -1;
+            if (slot == 5)
+            {
+                if (artifactId < 0) artifactId = UnityEngine.Random.Range(0, GD.Artifacts.Length);
+                it.artifactId = Mathf.Clamp(artifactId, 0, GD.Artifacts.Length - 1);
+                it.name = GD.Artifacts[it.artifactId].name;
+                it.baseAtk = Mathf.RoundToInt((6f + ilvl * 1.5f) + it.quality * 2f);
+                it.baseHp = Mathf.RoundToInt(40f + ilvl * 10f);
+                it.baseDef = Mathf.RoundToInt(6f + ilvl * 1.2f);
+            }
+            else
+            {
+                it.name = Pick(d, UnityEngine.Random.Range(0, 9999), Prefix) + Pick(d, UnityEngine.Random.Range(0, 9999), Nouns[slot]);
+                float atkF = slot == 3 ? 12f : 4f, hpF = slot == 1 ? 70f : (slot == 2 ? 90f : 36f), defF = slot == 0 || slot == 2 ? 8f : 4f;
+                it.baseAtk = Mathf.RoundToInt(atkF * (1f + ilvl * 0.16f)) + UnityEngine.Random.Range(0, 3);
+                it.baseHp = Mathf.RoundToInt(hpF * (1f + ilvl * 0.15f));
+                it.baseDef = Mathf.RoundToInt(defF * (1f + ilvl * 0.14f));
+            }
+            it.baseAtk = Mathf.RoundToInt(it.baseAtk * (1f + quality * 0.06f + ilvlBonus * 0.02f));
+            it.baseHp = Mathf.RoundToInt(it.baseHp * (1f + quality * 0.06f + ilvlBonus * 0.02f));
+            it.baseDef = Mathf.RoundToInt(it.baseDef * (1f + quality * 0.06f + ilvlBonus * 0.02f));
+            // 词缀数量：白0 / 绿1 / 蓝2 / 紫3 / 橙4，且随机词缀池含攻击、灵气恢复、暴击、遁光冷却、功法增伤
+            int randomCount = it.quality == 0 ? 1 : it.quality == 1 ? 1 : it.quality == 2 ? 2 : it.quality == 3 ? 3 : 4;
             int mainElem = d.mainRoot;
             for (int i = 0; i < randomCount; i++)
             {
                 int t;
                 float r = InkMath.Hash(it.ilvl + i * 13, UnityEngine.Random.Range(3, 7777), 5);
-                if (r < 0.5f)
+                if (r < 0.45f)
                 {
-                    int choice = UnityEngine.Random.Range(0, 4);
+                    int choice = UnityEngine.Random.Range(0, 5);
                     if (choice == 0) t = 9 + mainElem;
                     else if (choice == 1) t = UnityEngine.Random.Range(0, 3);
                     else if (choice == 2) t = UnityEngine.Random.Range(3, 9);
+                    else if (choice == 3) t = UnityEngine.Random.Range(14, 16);
                     else t = UnityEngine.Random.Range(9, 14);
                 }
-                else t = UnityEngine.Random.Range(0, 14);
-                // 去重（元素伤害可重复但不同）
+                else t = UnityEngine.Random.Range(0, 16);
+                // 每类非元素词缀最多出现一次
                 bool dup = false;
                 for (int k = 0; k < it.affixes.Count; k++) if (it.affixes[k].type == t) dup = true;
-                if (dup && t < 9) { t = UnityEngine.Random.Range(0, 9); }
+                if (dup && t < 9) t = 3 + (t % 4);
+                if (dup && t >= 14) t = 15 - (t - 14);
                 it.affixes.Add(new Affix { type = t, value = RandValue(t, it.quality, ilvl, UnityEngine.Random.Range(0, 99999)) });
             }
-            if (it.quality >= 3 && UnityEngine.Random.value < (it.quality == 3 ? 0.45f : 0.85f))
-            {
-                int sid = UnityEngine.Random.Range(0, GD.Sets.Length);
-                it.setId = sid;
-            }
+            if (it.quality >= 3 && UnityEngine.Random.value < (it.quality == 3 ? 0.45f : 0.80f))
+                it.setId = UnityEngine.Random.Range(0, GD.Sets.Length);
             if (it.quality >= 4)
             {
-                int lid = UnityEngine.Random.Range(0, 5);
-                AddLegendary(it, lid);
-            }
-            if (it.quality >= 5)
-            {
-                int lid = UnityEngine.Random.Range(0, 5);
-                if (!it.legendary.Contains(lid)) AddLegendary(it, lid);
+                AddLegendary(it, UnityEngine.Random.Range(0, 5));
+                if (UnityEngine.Random.value < 0.25f) AddLegendary(it, UnityEngine.Random.Range(0, 5));
             }
             return it;
         }
@@ -216,6 +234,8 @@ namespace GuixuMo
     {
         public float atk = 10, hp = 100, def = 0, crit = 5, critDmg = 150, cdr = 0, mpRegen = 100, luck = 0, eliteDmg = 0;
         public float[] elem = new float[5];
+        public float dodgeCdr = 0f, skillDmg = 0f;
+        public float tempAtk = 0f, tempDef = 0f, tempCrit = 0f, tempDodgeCdr = 0f;
         public bool legendDodgeCharge, legendSwordArray, legendBlood, legendArtifact, legendWindShield;
         public bool setJin, setShui, setTu;
     }
@@ -232,7 +252,7 @@ namespace GuixuMo
             int stage = Mathf.Clamp(d.stage, 0, 19);
             int major = GD.Major(stage);
             s.atk = RealmAtk(stage); s.hp = RealmHp(stage); s.def = RealmDef(stage);
-            s.crit = 5f; s.critDmg = 150f; s.cdr = 0f; s.mpRegen = 100f; s.luck = 0f; s.eliteDmg = 0f;
+            s.crit = 5f; s.critDmg = 150f; s.cdr = 0f; s.mpRegen = 100f; s.luck = 0f; s.eliteDmg = 0f; s.dodgeCdr = 0f; s.skillDmg = 0f;
             float refineAtk = 0f, refineHp = 0f, refineDef = 0f;
             int[] setCount = new int[3];
             for (int i = 0; i < 6; i++)
@@ -256,6 +276,8 @@ namespace GuixuMo
                         case 6: s.mpRegen += v; break;
                         case 7: s.luck += v; break;
                         case 8: s.eliteDmg += v; break;
+                        case 14: s.dodgeCdr += v; break;
+                        case 15: s.skillDmg += v; break;
                         default: if (t >= 9 && t <= 13) s.elem[t - 9] += v; break;
                     }
                 }
@@ -290,6 +312,8 @@ namespace GuixuMo
             // 法宝
             if (d.artifactSub == 4) s.mpRegen += 20f + d.artifactLevels[4] * 4f; // 聚灵珠
             if (d.artifactSub == 5) s.eliteDmg += 15f + d.artifactLevels[5] * 3f; // 山河尺
+            // 装备中的法宝槽提供额外品质加成
+            if (d.equipment[5] != null) { s.atk *= 1f + d.equipment[5].quality * 0.01f; s.crit += d.equipment[5].quality * 0.3f; }
             // 功法层数
             for (int i = 0; i < 4; i++)
             {
@@ -300,6 +324,16 @@ namespace GuixuMo
                 else if (i == 1) s.mpRegen *= (1f + 0.08f * lv);
                 else if (i == 2) { for (int e = 0; e < 5; e++) s.elem[e] += 2f * lv; }
             }
+            s.atk *= 1f + Mathf.Min(0.6f, s.tempAtk);
+            s.def *= 1f + Mathf.Min(0.6f, s.tempDef);
+            s.crit += s.tempCrit;
+            s.dodgeCdr += s.tempDodgeCdr;
+            // 丹药临时增益（消耗品，不入存档属性；用 UTC 毫秒记录到期）
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (d.buffAtkUntil > now) s.atk *= 1.20f;
+            if (d.buffDefUntil > now) s.def *= 1.25f;
+            if (d.buffCritUntil > now) s.crit += 10f;
+            if (d.buffDodgeUntil > now) s.dodgeCdr += 20f;
             // 上限
             if (s.cdr > 40f) s.cdr = 40f;
             if (s.crit > 70f) s.crit = 70f;

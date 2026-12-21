@@ -12,6 +12,8 @@ namespace GuixuMo
         int _joyId = -1; Vector2 _joyCenter, _joyPos;
         int _lookId = -1; Vector2 _lookLast;
         bool _joyMouse, _lookMouse;
+        readonly List<Vector2> _taps = new List<Vector2>();
+        int _tapFrame = -1;
         Texture2D _white;
         Font _font;
         GUIStyle _btn, _btnSmall, _btnTiny, _label, _labelSmall, _title, _center, _centerBig, _panelBox, _barText;
@@ -21,6 +23,7 @@ namespace GuixuMo
         void Awake()
         {
             _white = new Texture2D(1, 1, TextureFormat.RGBA32, false); _white.SetPixel(0, 0, Color.white); _white.Apply(false);
+            Input.simulateMouseWithTouches = false;
             _font = Resources.Load<Font>("GuixuSans");
             if (_font == null) _font = Font.CreateDynamicFontFromOSFont(new[] { "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback" }, 28);
         }
@@ -29,10 +32,17 @@ namespace GuixuMo
         {
             var g = Game.I; if (g == null) return;
             MoveAxis = Vector2.zero;
-            if (g.State != GameState.Playing) { LookDelta = Vector2.zero; return; }
-            if (g.TouchInputLocked) { LookDelta = Vector2.zero; return; }
             float W = Screen.width, H = Screen.height;
             ComputeView(W, H);
+            // 手动多点触控点击分发：绕过 IMGUI 在移动端只认单指的限制，摇杆按住时另一根手指也能点技能
+            if (_tapFrame != Time.frameCount) { _tapFrame = Time.frameCount; _taps.Clear(); }
+            for (int ti = 0; ti < Input.touchCount; ti++)
+            {
+                var tb = Input.GetTouch(ti);
+                if (tb.phase == TouchPhase.Began) _taps.Add(ToVirtual(tb.position, W, H));
+            }
+            if (g.State != GameState.Playing) { LookDelta = Vector2.zero; return; }
+            if (g.TouchInputLocked) { LookDelta = Vector2.zero; _joyId = -1; _lookId = -1; return; }
             // 触摸摇杆与镜头
             for (int i = 0; i < Input.touchCount; i++)
             {
@@ -99,6 +109,7 @@ namespace GuixuMo
 
         void ComputeView(float W, float H)
         {
+            // 自适应：按 1600x720 设计稿等比缩放；保证内容始终在安全区内，并且宽屏/刘海屏不会把操作区挤到屏外
             _s = Mathf.Min(W / VW, H / VH); if (_s <= 0.01f) _s = 0.5f;
             _ox = (W - VW * _s) * 0.5f; _oy = (H - VH * _s) * 0.5f;
         }
@@ -107,9 +118,11 @@ namespace GuixuMo
 
         bool OverButton(Vector2 v)
         {
-            // 右下按钮区和右上菜单区不触发镜头拖动
-            if (v.x > 1040f && v.y > 380f) return true;
-            if (v.x > 1000f && v.y < 170f) return true;
+            // 右下战斗区、右上菜单区、左下摇杆区、左侧快捷按钮区不触发镜头拖动
+            if (v.x > 1160f && v.y > 370f) return true;
+            if (v.x > 1020f && v.y < 150f) return true;
+            if (v.x < 320f && v.y > 380f) return true;
+            if (v.x < 150f && v.y > 110f && v.y < 250f) return true;
             return false;
         }
 
@@ -157,17 +170,42 @@ namespace GuixuMo
             Fill(new Rect(vr.x + 20 * _s, vr.y + 56 * _s, vr.width - 40 * _s, 1.5f * _s), new Color(0.86f, 0.84f, 0.78f, 0.25f));
         }
 
+        // 若本帧有触控按下落在该矩形内则消费并返回 true；同时兼容桌面鼠标 GUI.Button。
+        bool ConsumeTap(Rect vr)
+        {
+            for (int i = 0; i < _taps.Count; i++)
+            {
+                Vector2 p = _taps[i];
+                if (p.x >= vr.x && p.x <= vr.x + vr.width && p.y >= vr.y && p.y <= vr.y + vr.height)
+                {
+                    _taps.RemoveAt(i);
+                    Sfx.Play("ui");
+                    return true;
+                }
+            }
+            return false;
+        }
+
         bool Btn(Rect vr, string text, bool small = false, bool highlight = false)
         {
             Fill(vr, highlight ? new Color(0.42f, 0.36f, 0.24f, 0.92f) : new Color(0.17f, 0.23f, 0.24f, 0.86f));
             Fill(new Rect(vr.x, vr.y, vr.width, 1.5f * _s), new Color(0.82f, 0.80f, 0.74f, 0.35f));
-            return GUI.Button(vr, text, small ? _btnSmall : _btn);
+            bool tap = ConsumeTap(vr);
+            bool gui = GUI.Button(vr, text, small ? _btnSmall : _btn);
+            return tap || gui;
         }
-        bool Hit(Rect vr) { return GUI.Button(vr, "", GUIStyle.none); }
+        bool Hit(Rect vr)
+        {
+            bool tap = ConsumeTap(vr);
+            bool gui = GUI.Button(vr, "", GUIStyle.none);
+            return tap || gui;
+        }
         bool BtnTiny(Rect vr, string text, bool highlight = false)
         {
             Fill(vr, highlight ? new Color(0.42f, 0.36f, 0.24f, 0.92f) : new Color(0.17f, 0.23f, 0.24f, 0.82f));
-            return GUI.Button(vr, text, _btnTiny);
+            bool tap = ConsumeTap(vr);
+            bool gui = GUI.Button(vr, text, _btnTiny);
+            return tap || gui;
         }
 
         void Bar(Rect vr, float frac, Color c, string text)
@@ -246,52 +284,34 @@ namespace GuixuMo
         void DrawRootSelect(Game g)
         {
             Fill(VR(0, 0, VW, VH), new Color(0.90f, 0.88f, 0.82f, 0.97f));
-            Label(VR(0, 22, VW, 54), "择 灵 根", new Color(0.14f, 0.18f, 0.19f), true, false, false);
-            Label(VR(0, 78, VW, 34), "主灵根决定元素伤害与掉落偏向；副灵根提供小幅加成。可洗髓重随。", new Color(0.38f, 0.42f, 0.40f), true, true);
+            Label(VR(0, 20, VW, 54), "择 灵 根 · 祈 愿", new Color(0.14f, 0.18f, 0.19f), true, false, false);
+            Label(VR(0, 74, VW, 34), "灵根资质随机生成：主灵根纯度 60~100，副灵根 0~2 个、纯度 20~50；这里只决定祈愿的主五行。", new Color(0.38f, 0.42f, 0.40f), true, true);
             string[] desc =
             {
-                "金 · 暴击与穿透\n主灵根：金系伤害 +20%\n金克木",
-                "木 · 持续与回复\n主灵根：木系伤害 +20%\n木克土",
-                "水 · 控制与减速\n主灵根：水系伤害 +20%\n水克火",
-                "火 · 爆发与灼烧\n主灵根：火系伤害 +20%\n火克金",
-                "土 · 护盾与反伤\n主灵根：土系伤害 +20%\n土克水"
+                "金 · 暴击与穿透\n金系伤害 +20%\n金克木",
+                "木 · 持续与回复\n木系伤害 +20%\n木克土",
+                "水 · 控制与减速\n水系伤害 +20%\n水克火",
+                "火 · 爆发与灼烧\n火系伤害 +20%\n火克金",
+                "土 · 护盾与反伤\n土系伤害 +20%\n土克水"
             };
-            int main = Mathf.Clamp(g.alchemySelected, 0, 4); // 复用临时字段存选择
+            int main = Mathf.Clamp(g.alchemySelected, 0, 4);
             for (int i = 0; i < 5; i++)
             {
                 float x = 70 + i * 296f;
                 bool sel = main == i;
-                Fill(VR(x, 140, 270, 260), sel ? new Color(0.30f, 0.34f, 0.30f, 0.94f) : new Color(0.18f, 0.24f, 0.24f, 0.90f));
+                Fill(VR(x, 140, 270, 300), sel ? new Color(0.30f, 0.34f, 0.30f, 0.94f) : new Color(0.18f, 0.24f, 0.24f, 0.90f));
                 Fill(VR(x, 140, 270, 3 * _s), sel ? new Color(0.86f, 0.72f, 0.46f) : new Color(0.75f, 0.78f, 0.72f, 0.45f));
-                Label(VR(x + 14, 158, 242, 90), GD.ElemNames[i] + " 灵 根", sel ? new Color(0.95f, 0.86f, 0.66f) : new Color(0.90f, 0.88f, 0.82f), true);
-                Label(VR(x + 14, 240, 242, 120), desc[i], new Color(0.80f, 0.82f, 0.78f), true, true);
-                if (Btn(VR(x + 50, 352, 170, 44), sel ? "已选主灵根" : "选为主灵根", true, sel)) g.alchemySelected = i;
+                Label(VR(x + 14, 158, 242, 70), GD.ElemNames[i] + " 灵 根", sel ? new Color(0.95f, 0.86f, 0.66f) : new Color(0.90f, 0.88f, 0.82f), true);
+                Label(VR(x + 14, 234, 242, 120), desc[i], new Color(0.80f, 0.82f, 0.78f), true, true);
+                if (Btn(VR(x + 40, 366, 190, 50), sel ? "已祈愿此灵根" : "祈愿此灵根", true, sel)) g.alchemySelected = i;
             }
-            int subCount = g.bagPage == 0 ? 0 : g.bagPage; // 复用 0/1/2
-            int sub1 = Mathf.Clamp(g.refineTargetSlot < 0 ? 1 : g.refineTargetSlot, 0, 4);
-            int sub2 = Mathf.Clamp(g.selectedInvSlot < 0 ? 2 : g.selectedInvSlot, 0, 4);
-            Label(VR(70, 430, 300, 36), "副灵根数量：", new Color(0.22f, 0.26f, 0.26f), false, true);
-            for (int n = 0; n <= 2; n++)
-                if (Btn(VR(270 + n * 110, 424, 96, 46), n == 0 ? "无" : (n == 1 ? "1个" : "2个"), true, subCount == n)) g.bagPage = n;
-            if (subCount >= 1)
+            Label(VR(70, 462, 1460, 96), "随机项：主灵根资质（天/上/良/凡）、副灵根数量（0~2）与五行、副灵根资质、是否极品先天灵根，全部在进入世界时生成。\n相同祈愿每次开局也可能得到不同的纯度与副灵根。", new Color(0.32f, 0.36f, 0.34f), false, true);
+            if (Btn(VR(1180, 620, 320, 68), "开始游戏", false, true))
             {
-                Label(VR(660, 430, 180, 36), "副灵根一：" + GD.ElemNames[sub1], new Color(0.22f, 0.26f, 0.26f), false, true);
-                for (int i = 0; i < 5; i++) if (BtnTiny(VR(860 + i * 66, 424, 58, 46), GD.ElemNames[i], sub1 == i)) g.refineTargetSlot = i == main ? (i + 1) % 5 : i;
+                g.alchemySelected = 0; g.bagPage = 0; g.refineTargetSlot = -1; g.selectedInvSlot = -1;
+                g.StartNewFromSelect(main, 0, 0, 0);
             }
-            if (subCount >= 2)
-            {
-                Label(VR(660, 482, 180, 36), "副灵根二：" + GD.ElemNames[sub2], new Color(0.22f, 0.26f, 0.26f), false, true);
-                for (int i = 0; i < 5; i++) if (BtnTiny(VR(860 + i * 66, 476, 58, 46), GD.ElemNames[i], sub2 == i)) g.selectedInvSlot = i == main || (subCount >= 1 && i == sub1) ? NextFreeSub(main, sub1, i) : i;
-            }
-            if (subCount >= 1 && sub1 == main) g.refineTargetSlot = (main + 1) % 5;
-            if (subCount >= 2 && (sub2 == main || (subCount >= 1 && sub2 == sub1))) g.selectedInvSlot = NextFreeSub(main, sub1, sub2);
-            Label(VR(70, 548, 1000, 40), "推荐：新玩家可先选「金」主灵根，适合青冥剑诀近战流派。", new Color(0.34f, 0.38f, 0.36f), false, true, false);
-            if (Btn(VR(1180, 600, 300, 68), "开始游戏", false, true))
-            {
-                g.bagPage = 0; g.refineTargetSlot = -1; g.selectedInvSlot = -1;
-                g.StartNewFromSelect(main, subCount >= 1 ? sub1 : main, subCount >= 2 ? sub2 : main, subCount);
-            }
-            if (Btn(VR(80, 600, 240, 68), "返回")) { g.bagPage = 0; g.refineTargetSlot = -1; g.selectedInvSlot = -1; g.alchemySelected = 0; g.State = GameState.Menu; }
+            if (Btn(VR(80, 620, 240, 68), "返回")) { g.bagPage = 0; g.refineTargetSlot = -1; g.selectedInvSlot = -1; g.alchemySelected = 0; g.State = GameState.Menu; }
         }
 
         int NextFreeSub(int main, int sub1, int avoid)
@@ -316,7 +336,8 @@ namespace GuixuMo
             }
             if (g.inSecret)
             {
-                string st = g.secretPhase == 0 ? "清剿残敌 " + Mathf.Max(0, Mathf.RoundToInt(g.secretEnemiesLeft)) : (g.secretPhase == 1 ? "击败秘境首领" : "上前至归途阵返回并结算");
+                float remain = Mathf.Max(0f, g.secretTimeLimit - g.secretTimer);
+            string st = g.secretPhase == 0 ? "清剿残敌 " + Mathf.Max(0, Mathf.RoundToInt(g.secretEnemiesLeft)) + " 剩余 " + Mathf.CeilToInt(remain) + "s" : (g.secretPhase == 1 ? "击败秘境首领 剩余 " + Mathf.CeilToInt(remain) + "s" : "按交互返回并结算 " + Mathf.CeilToInt(Mathf.Max(0f, g.secretFinishTimer)) + "s");
                 string name = g.secretType == 1 ? "试炼秘境" : (g.secretType == 2 ? "归墟秘境" : "灵脉秘境");
                 Label(VR(600, 58, 400, 40), name + " · 第 " + g.secretFloor + " 层 · " + st, new Color(0.94f, 0.86f, 0.68f), true);
             }
@@ -337,13 +358,14 @@ namespace GuixuMo
             Label(VR(32, 160, 400, 28), "灵石" + d.stones + " 灵尘" + d.dust + " 天工石" + d.celestial + " 药材" + d.herb + " 矿材" + d.ore, new Color(0.72f, 0.76f, 0.72f), false, true);
 
             // 右上功能
-            string[] names = { "背包", "功法", "洞府", "突破", "设置" };
+            string[] names = { "角色", "背包", "功法", "洞府", "突破", "设置" };
             for (int i = 0; i < names.Length; i++)
             {
                 float x = VW - 16 - (names.Length - i) * 104f + 6f;
                 if (Btn(VR(x, 18, 98, 48), names[i], true))
                 {
-                    if (names[i] == "背包") g.panel = "bag";
+                    if (names[i] == "角色") g.panel = "stat";
+                    else if (names[i] == "背包") g.panel = "bag";
                     else if (names[i] == "功法") g.panel = "skill";
                     else if (names[i] == "洞府") { g.GoHome(); g.panel = "home"; g.subTab = "forge"; }
                     else if (names[i] == "突破") g.panel = "breakthrough";
@@ -353,8 +375,15 @@ namespace GuixuMo
             if (GD.IsLuckBuff(d))
             {
                 long remain = (d.luckBuffUntil - System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) / 60000;
-                Label(VR(VW - 320, 72, 300, 28), "天象丹生效 · 运势 +20% · 剩 " + remain + " 分", new Color(0.92f, 0.82f, 0.60f), false, true);
+                Label(VR(VW - 400, 72, 380, 28), "天象丹 · 运势+20% · 剩 " + remain + " 分", new Color(0.92f, 0.82f, 0.60f), false, true);
             }
+            // 临时增益倒计时条：只显示当前生效的丹药 buff，避免遮挡
+            long nowMs = System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            string buffs = "";
+            if (d.buffAtkUntil > nowMs) buffs += "攻元 " + ((d.buffAtkUntil - nowMs) / 60000 + 1) + "分  ";
+            if (d.buffDefUntil > nowMs) buffs += "玄甲 " + ((d.buffDefUntil - nowMs) / 60000 + 1) + "分  ";
+            if (d.buffCritUntil > nowMs) buffs += "天机 " + ((d.buffCritUntil - nowMs) / 60000 + 1) + "分";
+            if (buffs.Length > 0) Label(VR(VW - 420, 100, 400, 28), "临时增益：" + buffs, new Color(0.72f, 0.86f, 0.76f), false, true);
             if (g.forgeFeedbackUntil > 0 && Time.unscaledTime < g.forgeFeedbackUntil && !string.IsNullOrEmpty(g.forgeFeedback))
             {
                 Rect fb = VR(470, 640, 660, 44);
@@ -365,16 +394,20 @@ namespace GuixuMo
 
         void DrawMoveControls(Game g)
         {
+            // 以 1600x720 设计分辨率为基准，整套控件按屏幕等比缩放（ComputeView）；
+            // 右下技能区使用明确分区，所有按钮互不重叠，触摸热区不小于 96x64 设计像素。
             // 摇杆
-            Vector2 center = _joyId >= 0 || _joyMouse ? _joyCenter : new Vector2(180, 520);
+            Vector2 center = _joyId >= 0 || _joyMouse ? _joyCenter : new Vector2(180, 512);
             Vector2 knob = _joyId >= 0 || _joyMouse ? _joyPos : center;
-            DrawCircle(center, 84f, new Color(0.12f, 0.16f, 0.17f, 0.35f));
-            DrawCircle(center, 70f, new Color(0.20f, 0.26f, 0.27f, 0.35f));
-            Vector2 delta = knob - center; if (delta.magnitude > 84f) delta = delta.normalized * 84f;
-            DrawCircle(center + delta, 34f, new Color(0.80f, 0.78f, 0.72f, 0.55f));
-            // 普攻
-            if (Btn(VR(1370, 520, 170, 170), "攻\n击", false, false)) g.PlayerAttack();
-            // 技能
+            DrawCircle(center, 82f, new Color(0.12f, 0.16f, 0.17f, 0.32f));
+            DrawCircle(center, 66f, new Color(0.20f, 0.26f, 0.27f, 0.32f));
+            Vector2 delta = knob - center; if (delta.magnitude > 78f) delta = delta.normalized * 78f;
+            DrawCircle(center + delta, 32f, new Color(0.80f, 0.78f, 0.72f, 0.50f));
+
+            // 主攻击键（右下最大）
+            if (Btn(VR(1408, 548, 160, 150), "攻\n击", false, true)) g.PlayerAttack();
+
+            // 三个技能键：左下扇形展开，互不重叠
             int activeCount = GD.ActiveSlots(g.Data.stage);
             string[] slab = new string[3];
             for (int i = 0; i < 3; i++)
@@ -388,24 +421,26 @@ namespace GuixuMo
                     slab[i] = nm + (g.skillCd[sid] > 0.05f ? "\n" + g.skillCd[sid].ToString("0.0") : "");
                 }
             }
-            if (Btn(VR(1180, 540, 130, 70), slab[0], true, g.Data.activeSlots[0] >= 0 && g.skillCd[g.Data.activeSlots[0]] <= 0.05f)) g.UseSkillSlot(0);
-            if (Btn(VR(1180, 618, 130, 70), slab[1], true, g.Data.activeSlots[1] >= 0 && g.skillCd[g.Data.activeSlots[1]] <= 0.05f)) g.UseSkillSlot(1);
-            if (Btn(VR(1210, 470, 130, 62), slab[2], true, g.Data.activeSlots[2] >= 0 && g.skillCd[g.Data.activeSlots[2]] <= 0.05f)) g.UseSkillSlot(2);
+            if (Btn(VR(1250, 624, 132, 72), slab[0], true, g.Data.activeSlots[0] >= 0 && g.skillCd[g.Data.activeSlots[0]] <= 0.05f)) g.UseSkillSlot(0);
+            if (Btn(VR(1212, 548, 132, 72), slab[1], true, g.Data.activeSlots[1] >= 0 && g.skillCd[g.Data.activeSlots[1]] <= 0.05f)) g.UseSkillSlot(1);
+            if (Btn(VR(1212, 472, 132, 72), slab[2], true, g.Data.activeSlots[2] >= 0 && g.skillCd[g.Data.activeSlots[2]] <= 0.05f)) g.UseSkillSlot(2);
+
             // 遁光
             string dashText = "遁光\n" + g.player.dashCharges;
-            if (Btn(VR(1310, 410, 120, 78), dashText, true, g.player.dashCharges > 0)) g.Dash(MoveAxis);
-            // 法宝
+            if (Btn(VR(1364, 462, 120, 70), dashText, true, g.player.dashCharges > 0)) g.Dash(MoveAxis);
+
+            // 法宝、丹药、交互：放在攻击键上方一排，互不重叠
             bool hasArt = g.Data.artifactMain >= 0 && (g.Data.artifactMask & (1 << g.Data.artifactMain)) != 0;
             string artName = hasArt ? ShortName(GD.Artifacts[g.Data.artifactMain].name) : "法宝";
-            if (Btn(VR(1440, 400, 136, 74), artName + (g.artifactCd > 0.05f ? "\n" + g.artifactCd.ToString("0.0") : ""), true, hasArt && g.artifactCd <= 0.05f)) g.UseArtifact();
-            // 交互
-            if (Btn(VR(1460, 590, 116, 76), "交互", true, g.nearInteract != null || g.inSecret)) g.Interact();
-            // 丹药
+            if (Btn(VR(1494, 462, 96, 70), artName + (g.artifactCd > 0.05f ? "\n" + g.artifactCd.ToString("0.0") : ""), true, hasArt && g.artifactCd <= 0.05f)) g.UseArtifact();
             int pills = GD.PillCount(g.Data, 0);
-            if (Btn(VR(1440, 488, 116, 70), "回春\n" + pills, true, pills > 0)) g.UsePill(0);
-            // 顶部小按钮
-            if (Btn(VR(146, 300, 104, 46), "丹炉", true)) { g.panel = "home"; g.subTab = "alchemy"; }
-            if (Btn(VR(146, 352, 104, 46), "器坊", true)) { g.panel = "home"; g.subTab = "forge"; }
+            if (Btn(VR(1364, 392, 110, 60), "回春\n" + pills, true, pills > 0)) g.UsePill(0);
+            if (Btn(VR(1494, 392, 96, 60), "交互", true, g.nearInteract != null || g.inSecret)) g.Interact();
+
+            // 左侧小按钮（与摇杆分离）
+            if (Btn(VR(28, 128, 104, 46), "丹炉", true)) { g.panel = "home"; g.subTab = "alchemy"; }
+            if (Btn(VR(28, 180, 104, 46), "器坊", true)) { g.panel = "home"; g.subTab = "forge"; }
+            if (Btn(VR(28, 232, 104, 46), "秘境", true)) { g.secretPortal = 0; g.secretSelectFloor = Mathf.Max(1, g.Data.unlockedTier); g.panel = "secret"; }
         }
 
         string ShortName(string n) { return n.Length > 2 ? n.Substring(0, 2) : n; }
@@ -451,6 +486,8 @@ namespace GuixuMo
             Fill(VR(0, 0, VW, VH), new Color(0.05f, 0.08f, 0.09f, 0.55f));
             switch (g.panel)
             {
+                case "stat": DrawStat(g); break;
+                case "secret": DrawSecretSelect(g); break;
                 case "bag": DrawBag(g); break;
                 case "skill": DrawSkill(g); break;
                 case "home": DrawHome(g); break;
@@ -464,6 +501,49 @@ namespace GuixuMo
         void CloseBtn(Game g, Rect panel)
         {
             if (Btn(VR(panel.x + panel.width - 120, panel.y + 12, 100, 40), "关闭", true)) { g.panel = ""; g.subTab = ""; }
+        }
+
+        void DrawStat(Game g)
+        {
+            Rect vr = VR(110, 40, 1380, 640);
+            Panel(vr, "角色 · 境界 · 灵根", new Color(0.09f, 0.13f, 0.14f, 0.94f));
+            CloseBtn(g, new Rect(110, 40, 1380, 640));
+            var d = g.Data;
+            var st = g.stats;
+            Label(VR(140, 106, 520, 36), GD.RealmName(d.stage) + "  修为 " + Mathf.FloorToInt(d.qi) + " / " + Mathf.FloorToInt(GD.QiReq(d.stage)), new Color(0.95f, 0.90f, 0.78f), false, false);
+            Label(VR(140, 150, 420, 28), "攻击 " + Mathf.RoundToInt(st.atk), new Color(0.86f, 0.88f, 0.82f), false, true);
+            Label(VR(140, 180, 420, 28), "气血 " + Mathf.CeilToInt(g.maxHp) + " / 灵力 " + Mathf.CeilToInt(g.maxMp), new Color(0.86f, 0.88f, 0.82f), false, true);
+            Label(VR(140, 210, 420, 28), "防御 " + Mathf.RoundToInt(st.def), new Color(0.86f, 0.88f, 0.82f), false, true);
+            Label(VR(140, 240, 420, 28), "暴击 " + st.crit.ToString("0.0") + "%  暴伤 " + st.critDmg.ToString("0") + "%", new Color(0.86f, 0.88f, 0.82f), false, true);
+            Label(VR(140, 270, 420, 28), "灵气恢复 " + Mathf.RoundToInt(st.mpRegen), new Color(0.86f, 0.88f, 0.82f), false, true);
+            Label(VR(140, 300, 420, 28), "冷却缩减 " + st.cdr.ToString("0.0") + "%  遁光冷却 -" + st.dodgeCdr.ToString("0.0") + "%", new Color(0.86f, 0.88f, 0.82f), false, true);
+            Label(VR(140, 330, 420, 28), "功法增伤 +" + st.skillDmg.ToString("0.0") + "%  运势 " + st.luck.ToString("0.0"), new Color(0.86f, 0.88f, 0.82f), false, true);
+            Label(VR(140, 360, 420, 28), "丹毒 " + d.poison + "  突破失败 " + d.breakthroughFails + " 次", new Color(0.86f, 0.84f, 0.72f), false, true);
+
+            Fill(VR(600, 138, 860, 250), new Color(0.13f, 0.18f, 0.19f, 0.86f));
+            Label(VR(620, 146, 820, 36), "灵根资质  " + SpiritRoots.Summary(d), new Color(0.92f, 0.86f, 0.68f), false, false);
+            float mainBonus = 20f * (0.8f + (d.mainPurity - 60f) / 40f * 0.4f);
+            Label(VR(620, 190, 820, 28), "主灵根「" + GD.ElemNames[d.mainRoot] + "」资质「" + GD.RootGrade(d.mainPurity) + "」，纯度 " + d.mainPurity + "，同系伤害 +" + mainBonus.ToString("0.0") + "%", new Color(0.80f, 0.84f, 0.80f), false, true);
+            string sub = "";
+            for (int i = 0; i < d.subCount; i++)
+                sub += "副灵根「" + GD.ElemNames[d.subRoots[i]] + "」资质「" + GD.SubGrade(d.subPurity[i]) + "」纯度 " + d.subPurity[i] + "  ";
+            if (sub.Length == 0) sub = "无副灵根";
+            Label(VR(620, 222, 820, 28), sub, new Color(0.80f, 0.84f, 0.80f), false, true);
+            Label(VR(620, 256, 820, 28), "主灵根决定掉落偏向与同系伤害；副灵根提供次级同系伤害。相克：克制 +25%，被克 -20%。", new Color(0.68f, 0.72f, 0.70f), false, true);
+            Label(VR(620, 286, 820, 28), "资质：主 天≥90/上≥80/良≥70；副 上≥45/良≥35。洗髓丹可重随副灵根。", new Color(0.68f, 0.72f, 0.70f), false, true);
+            Label(VR(620, 318, 820, 56), "境界加成：每小境界 攻击 ×1.17、气血 ×1.19、防御 ×1.15。", new Color(0.68f, 0.72f, 0.70f), false, true);
+
+            Label(VR(140, 410, 400, 30), "已装备（六部位）", new Color(0.82f, 0.84f, 0.78f), false, true);
+            for (int i = 0; i < 6; i++)
+            {
+                var it = d.equipment[i];
+                int col = i % 2, row = i / 2;
+                float x = 140 + col * 660, y = 448 + row * 64;
+                Fill(VR(x, y, 640, 54), new Color(0.14f, 0.19f, 0.20f, 0.82f));
+                Label(VR(x + 10, y + 12, 80, 28), GD.SlotNames[i], new Color(0.80f, 0.82f, 0.76f), false, true);
+                if (it != null) Label(VR(x + 92, y + 12, 540, 28), Items.ItemName(it) + "  " + Items.QualityLabel(it) + "  装等 " + it.ilvl, Items.QualityColor(it), false, true);
+                else Label(VR(x + 92, y + 12, 540, 28), "空", new Color(0.56f, 0.60f, 0.58f), false, true);
+            }
         }
 
         void DrawBag(Game g)
@@ -578,7 +658,7 @@ namespace GuixuMo
             }
             // 灵根面板
             Fill(VR(140, 584, 1320, 74), new Color(0.13f, 0.18f, 0.19f, 0.86f));
-            Label(VR(152, 590, 1290, 28), "灵根：主「" + GD.ElemNames[d.mainRoot] + "」纯度 " + d.mainPurity + "  副「" + (d.subCount >= 1 ? GD.ElemNames[d.subRoots[0]] + "」" + d.subPurity[0] : "无") + (d.subCount >= 2 ? "  副「" + GD.ElemNames[d.subRoots[1]] + "」" + d.subPurity[1] : ""), new Color(0.88f, 0.86f, 0.78f), false, true);
+            Label(VR(152, 590, 1290, 28), "灵根：" + SpiritRoots.Summary(d) + "　（天≥90 上≥80 良≥70；主灵根同系伤害 +20% 起，纯度每点额外提升）", new Color(0.88f, 0.86f, 0.78f), false, true);
             Label(VR(152, 620, 1290, 28), "相克：金克木 · 木克土 · 土克水 · 水克火 · 火克金（克制 +25%，被克 -20%）。洗髓丹可重随副灵根。", new Color(0.68f, 0.72f, 0.70f), false, true);
         }
 
@@ -605,15 +685,16 @@ namespace GuixuMo
             Label(VR(140, 156, 620, 30), "图谱打造（当前装等 " + g.CurrentIlvl() + "）", new Color(0.80f, 0.82f, 0.76f), false, true);
             for (int q = 1; q <= 4; q++)
             {
-                float x = 140 + (q - 1) * 152;
+                float x = 140 + (q - 1) * 122f;
                 string[] qn = { "", "灵品", "玄品", "地品", "天品" };
-                Fill(VR(x, 194, 142, 108), new Color(0.14f, 0.19f, 0.20f, 0.86f));
-                Label(VR(x, 202, 142, 26), qn[q] + "图谱", GD.QualityColors[q], true, true);
-                Label(VR(x, 230, 142, 34), "灵石" + ((q + 1) * 45 + d.forgeLevel * 10) + " 矿" + (q + 1) + "\n灵尘" + ((q + 1) * 12), new Color(0.70f, 0.74f, 0.72f), true, true);
-                if (BtnTiny(VR(x + 16, 268, 110, 28), "打造", true)) g.ForgeBlueprint(q);
+                Fill(VR(x, 194, 112, 112), new Color(0.14f, 0.19f, 0.20f, 0.86f));
+                Label(VR(x, 200, 112, 24), qn[q] + "图谱", GD.QualityColors[q], true, true);
+                Label(VR(x, 226, 112, 44), "灵石" + ((q + 1) * 45 + d.forgeLevel * 10) + "\n矿" + (q + 1) + " 尘" + ((q + 1) * 12), new Color(0.70f, 0.74f, 0.72f), true, true);
+                if (BtnTiny(VR(x + 8, 272, 96, 28), "打造", true)) g.ForgeBlueprint(q);
             }
             Label(VR(140, 314, 620, 30), "器坊阶位：" + (d.forgeLevel == 0 ? "凡阶" : d.forgeLevel == 1 ? "灵阶" : "玄阶"), new Color(0.80f, 0.82f, 0.76f), false, true);
-            if (d.forgeLevel < 2 && Btn(VR(140, 350, 220, 46), "升级器坊（灵石 " + g.ForgeCost() + "）", true)) g.UpgradeForge();
+            if (d.forgeLevel < 2 && Btn(VR(140, 318, 220, 40), "升级器坊（灵石 " + g.ForgeCost() + "）", true)) g.UpgradeForge();
+            if (Btn(VR(370, 318, 250, 40), "投入材料随机炼器（矿3 尘18）", true)) g.ForgeRandomFromMaterials();
             Label(VR(140, 410, 640, 28), "淬炼与洗练：先在背包选中已装备槽位，再选择部位", new Color(0.80f, 0.82f, 0.76f), false, true);
             for (int i = 0; i < 6; i++)
             {
@@ -635,8 +716,9 @@ namespace GuixuMo
                 }
                 if (it.legendary != null) for (int l = 0; l < it.legendary.Count; l++)
                     Label(VR(640, 238 + (it.affixes.Count + l) * 28, 800, 26), "传奇·" + GD.LegendaryNames[it.legendary[l]] + "：" + GD.LegendaryDescs[it.legendary[l]], new Color(0.92f, 0.66f, 0.42f), false, true);
-                if (Btn(VR(640, 560, 280, 52), it.refine >= 15 ? "已满淬炼" : "淬炼 +1（灵尘 " + g.RefineCost(it) + "）", false, it.refine < 15)) g.RefineItem(it.uid);
-                Label(VR(940, 566, 500, 40), "当前灵尘 " + d.dust + " · 矿材 " + d.ore + " · 天工石 " + d.celestial, new Color(0.74f, 0.78f, 0.74f), false, true);
+                if (Btn(VR(640, 560, 250, 52), it.refine >= 15 ? "已满淬炼" : "淬炼 +1（灵尘 " + g.RefineCost(it) + "）", false, it.refine < 15)) g.RefineItem(it.uid);
+                if (Btn(VR(900, 560, 220, 52), "重铸全部词缀", false, it.affixes.Count > 0)) g.RerollAllAffixes(it.uid);
+                Label(VR(1130, 566, 310, 40), "灵尘" + d.dust + " 矿材" + d.ore + "\n天工石" + d.celestial, new Color(0.74f, 0.78f, 0.74f), false, true);
             }
             else
             {
@@ -648,24 +730,24 @@ namespace GuixuMo
         void DrawAlchemy(Game g)
         {
             var d = g.Data;
-            Label(VR(140, 154, 700, 30), "炼丹 · 丹炉" + (d.furnaceLevel == 0 ? "凡阶" : d.furnaceLevel == 1 ? "灵阶" : "玄阶") + " · 药材 " + d.herb + " · 灵尘 " + d.dust + " · 丹毒 " + d.poison, new Color(0.80f, 0.82f, 0.76f), false, true);
-            if (d.furnaceLevel < 2 && BtnTiny(VR(900, 150, 220, 36), "升级丹炉（灵石 " + g.FurnaceCost() + "）", true)) g.UpgradeFurnace();
+            Label(VR(140, 154, 700, 28), "炼丹 · 丹药临时增益 · 丹炉" + (d.furnaceLevel == 0 ? "凡阶" : d.furnaceLevel == 1 ? "灵阶" : "玄阶") + " · 药材 " + d.herb + " · 灵尘 " + d.dust + " · 丹毒 " + d.poison, new Color(0.80f, 0.82f, 0.76f), false, true);
+            if (d.furnaceLevel < 2 && BtnTiny(VR(900, 150, 220, 34), "升级丹炉（灵石 " + g.FurnaceCost() + "）", true)) g.UpgradeFurnace();
             for (int p = 0; p < GD.PillNames.Length; p++)
             {
                 var r = GD.Recipes[p];
                 int col = p % 2, row = p / 2;
-                float x = 140 + col * 660, y = 194 + row * 86;
-                Fill(VR(x, y, 640, 78), new Color(0.14f, 0.19f, 0.20f, 0.84f));
+                float x = 140 + col * 660, y = 186 + row * 64;
+                Fill(VR(x, y, 640, 62), new Color(0.14f, 0.19f, 0.20f, 0.84f));
                 int stock = GD.PillCount(d, p);
-                string cost = "药材" + r.herb + " 灵石" + r.stones + (r.ore > 0 ? " 矿材" + r.ore : "") + (r.celestial > 0 ? " 天工石" + r.celestial : "");
-                Label(VR(x + 12, y + 4, 260, 28), GD.PillNames[p] + " ×" + stock, p == 0 || p == 1 ? new Color(0.72f, 0.84f, 0.70f) : new Color(0.88f, 0.84f, 0.72f), false, true);
-                Label(VR(x + 12, y + 34, 380, 36), PillEffect(p) + "\n" + cost, new Color(0.70f, 0.74f, 0.72f), false, true);
-                if (BtnTiny(VR(x + 430, y + 8, 96, 32), "自动")) g.MakePill(p, false);
-                if (BtnTiny(VR(x + 532, y + 8, 96, 32), "手动", true)) g.MakePill(p, true);
-                if (p == 0 || p == 1 || p == 6 || p == 7 || p == 8)
-                    if (BtnTiny(VR(x + 430, y + 44, 198, 28), "服用")) { if (g.UsePill(p)) g.Toast("服下 " + GD.PillNames[p]); }
+                string cost = "药" + r.herb + " 石" + r.stones + (r.ore > 0 ? " 矿" + r.ore : "") + (r.celestial > 0 ? " 工" + r.celestial : "");
+                Label(VR(x + 10, y + 3, 240, 25), GD.PillNames[p] + " ×" + stock, p <= 1 || p >= 10 ? new Color(0.72f, 0.84f, 0.70f) : new Color(0.88f, 0.84f, 0.72f), false, true);
+                Label(VR(x + 10, y + 29, 400, 30), PillEffect(p) + " | " + cost, new Color(0.70f, 0.74f, 0.72f), false, true);
+                if (BtnTiny(VR(x + 430, y + 5, 92, 26), "自动")) g.MakePill(p, false);
+                if (BtnTiny(VR(x + 528, y + 5, 92, 26), "手动", true)) g.MakePill(p, true);
+                if (p == 0 || p == 1 || p == 6 || p == 7 || p == 8 || p >= 10)
+                    if (BtnTiny(VR(x + 430, y + 33, 190, 25), "服用", stock > 0)) { if (g.UsePill(p)) g.Toast("服下 " + GD.PillNames[p]); }
             }
-            Label(VR(140, 632, 1300, 30), "手动炼制触发火候节奏，上品率更高；自动炼制稳定标准品质。突破丹在「突破」中自动消耗。丹毒随服丹累积，突破后清零。", new Color(0.66f, 0.70f, 0.68f), false, true);
+            Label(VR(140, 656, 1320, 24), "手动炼制触发火候判定，上品率更高；自动炼制稳定标准品质。突破丹在「突破」中自动消耗。丹毒累积会降低丹药效果，突破后清零。", new Color(0.66f, 0.70f, 0.68f), false, true);
         }
 
         string PillEffect(int p)
@@ -680,8 +762,12 @@ namespace GuixuMo
                 case 5: return "元婴圆满突破化神";
                 case 6: return "重随副灵根与纯度";
                 case 7: return "永久加攻/血（每境限服 10 次）";
-                case 8: return "运势 +20%，持续 30 分钟";
-                default: return "死亡后原地复活 50% 气血";
+                case 8: return "运势 +20%，30 分钟";
+                case 9: return "原地复活 50% 气血";
+                case 10: return "攻击 +20%，30 分钟（临时增益）";
+                case 11: return "防御 +25%，30 分钟（临时增益）";
+                case 12: return "暴击 +10% / 突破成功率 +10%，30 分钟";
+                default: return "";
             }
         }
 
@@ -763,10 +849,27 @@ namespace GuixuMo
                 int pillId = GD.BreakthroughPill(GD.Major(d.stage));
                 int have = GD.PillCount(d, pillId);
                 Label(VR(360, 248, 880, 70), "突破条件：\n① 修为圆满　② 消耗「" + GD.PillNames[pillId] + "」×1（现有 " + have + "，可在丹房炼制）\n③ 通过心魔试炼：击败自身流派镜像首领", new Color(0.84f, 0.84f, 0.76f), true, true);
+                Label(VR(360, 322, 880, 28), "当前突破成功率 " + Mathf.RoundToInt(g.BreakthroughRate() * 100f) + "%（失败后下次 +12%，最高 +60%）", new Color(0.92f, 0.80f, 0.56f), true, true);
                 if (Btn(VR(580, 360, 400, 64), "开启心魔试炼", false, have > 0)) g.StartBreakthrough();
                 if (have <= 0) Label(VR(360, 432, 880, 30), "缺少突破丹，请前往丹房炼制", new Color(0.86f, 0.68f, 0.50f), true, true);
             }
             Label(VR(360, 520, 880, 60), "突破成功：属性 ×1.35、丹毒清零、功法层数上限 +1、解锁新的主动/被动槽位与区域。", new Color(0.70f, 0.74f, 0.72f), true, true);
+        }
+
+        void DrawSecretSelect(Game g)
+        {
+            Panel(VR(380, 90, 840, 540), "秘境选择", new Color(0.09f, 0.13f, 0.14f, 0.95f));
+            CloseBtn(g, new Rect(380, 90, 840, 540));
+            int pi = Mathf.Clamp(g.secretPortal, 0, 11);
+            int region = pi / 2;
+            bool trial = (pi % 2 == 1);
+            Label(VR(420, 160, 760, 36), GD.RegionNames[region] + (trial ? " · 试炼秘境" : " · 灵脉秘境"), new Color(0.92f, 0.86f, 0.72f), false, false);
+            Label(VR(420, 206, 760, 56), "推荐境界 " + GD.RealmName(GD.RegionMajor[region] * 4) + "  ·  每次进入随机布局与怪物\n波次 2 + BOSS 层  ·  限时 " + (240 - (trial ? 20 : 0)) + " 秒  ·  退出保留已获得奖励", new Color(0.76f, 0.80f, 0.76f), false, true);
+            Label(VR(420, 278, 760, 28), "重置消耗：" + (trial ? "秘境令 ×1" : "每日 3 次免费；之后秘境令 ×1") + "  ·  现有秘境令 " + g.Data.tokens, new Color(0.76f, 0.80f, 0.76f), false, true);
+            Label(VR(420, 308, 760, 28), "掉落：" + GD.RegionNames[region] + " 主题装备 · BOSS 专属法宝「" + GD.Artifacts[Mathf.Clamp(region, 0, 5)].name + "」", new Color(0.80f, 0.78f, 0.62f), false, true);
+            if (Btn(VR(620, 390, 360, 64), "进入秘境", false, true)) g.EnterSecret(pi, 0);
+            if (Btn(VR(620, 478, 360, 56), "挑战归墟（第 " + g.Data.unlockedTier + " 层）", false, false)) g.EnterGuixu();
+            if (Btn(VR(400, 548, 160, 44), "返回", true)) { g.panel = ""; }
         }
 
         void DrawStele(Game g)
@@ -781,16 +884,16 @@ namespace GuixuMo
 
         void DrawSettings(Game g)
         {
-            Panel(VR(500, 100, 600, 520), "设置", new Color(0.09f, 0.13f, 0.14f, 0.95f));
-            CloseBtn(g, new Rect(500, 100, 600, 520));
+            Panel(VR(500, 60, 600, 620), "设置", new Color(0.09f, 0.13f, 0.14f, 0.95f));
+            CloseBtn(g, new Rect(500, 60, 600, 620));
             var d = g.Data;
-            if (Btn(VR(560, 180, 480, 60), "画质：" + QualityName(d.qualityTier) + "（点击切换）")) g.ChangeQuality((d.qualityTier + 1) % 3);
-            if (Btn(VR(560, 252, 480, 60), "震动：" + (d.vibrate ? "开" : "关"))) { d.vibrate = !d.vibrate; g.SaveAll(); }
-            if (Btn(VR(560, 324, 480, 60), "自动服丹：" + (d.autoPill ? "开" : "关"))) { d.autoPill = !d.autoPill; g.SaveAll(); }
-            if (Btn(VR(560, 396, 480, 60), "立即存档")) { g.SaveAll(); g.Toast("已存档"); }
-            Label(VR(560, 468, 480, 50), "操作：左侧摇杆移动 · 右下攻击/技能/遁光/法宝/交互\n右半屏空白处拖动转视角 · 靠近地标按交互", new Color(0.70f, 0.74f, 0.72f), true, true);
-            if (Btn(VR(560, 540, 480, 56), "返回主菜单（自动存档）", false, false)) g.ReturnToMenu();
-            if (Btn(VR(560, 610, 480, 44), "清空存档重新开始", true, false)) {
+            if (Btn(VR(560, 140, 480, 56), "画质：" + QualityName(d.qualityTier) + "（点击切换）")) g.ChangeQuality((d.qualityTier + 1) % 3);
+            if (Btn(VR(560, 208, 480, 56), "震动：" + (d.vibrate ? "开" : "关"))) { d.vibrate = !d.vibrate; g.SaveAll(); }
+            if (Btn(VR(560, 276, 480, 56), "自动服丹：" + (d.autoPill ? "开" : "关"))) { d.autoPill = !d.autoPill; g.SaveAll(); }
+            if (Btn(VR(560, 344, 480, 56), "立即存档")) { g.SaveAll(); g.Toast("已存档"); }
+            Label(VR(560, 412, 480, 56), "操作：左侧摇杆移动 · 右下攻击/技能/遁光/法宝/交互\n右半屏空白处拖动转视角 · 靠近地标按交互", new Color(0.70f, 0.74f, 0.72f), true, true);
+            if (Btn(VR(560, 486, 480, 54), "返回主菜单（自动存档）", false, false)) g.ReturnToMenu();
+            if (Btn(VR(560, 558, 480, 44), "清空存档重新开始", true, false)) {
                 Game.ClearSave(); g.Data = new SaveData(); g.panel = ""; g.State = GameState.Splash;
             }
         }
