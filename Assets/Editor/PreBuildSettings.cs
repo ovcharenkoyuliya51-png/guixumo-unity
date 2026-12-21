@@ -58,7 +58,7 @@ namespace GuixuMo.EditorTools
             var so = new SerializedObject(graphicsSettings);
             var list = so.FindProperty("m_AlwaysIncludedShaders");
             if (list == null) return;
-            string[] names = { "Standard", "Sprites/Default", "Unlit/Color", "Hidden/InternalErrorShader" };
+            string[] names = { "Standard", "Sprites/Default", "Unlit/Color" };
             foreach (var n in names)
             {
                 var shader = Shader.Find(n);
