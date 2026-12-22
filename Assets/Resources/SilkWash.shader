@@ -30,16 +30,24 @@ Shader "GuixuMo/SilkWash"
     if(_Ground>.5)
     {
         half noise=tex2D(_MainTex,p*.09).g;
+        half dry=tex2D(_MainTex,p*.39+float2(.32,.57)).r;
+        half fiber=tex2D(_MainTex,p*1.74).g;
         float path=abs(p.x-3.7*sin((p.y+12)*.106));
         float bend=abs(length(p*float2(.83,1))-13.2);
-        float dist=min(path,bend)+(noise-.55)*2.5;
+        float dist=min(path,bend)+(noise-.55)*4.1+(dry-.5)*1.9;
         half road=1-smoothstep(.76,2.7,dist);
         half moss=1-smoothstep(.2,.66,grain.g);
         half3 grass=lerp(grain,half3(.29,.40,.31),.22+.14*moss);
         half3 earth=half3(.59,.46,.33)*(.72+noise*.52);
         half court=1-smoothstep(32,70,length(p));
         pigment=lerp(grain,lerp(grass,earth,road),court);
-        pigment*=.92+.12*noise;
+        pigment*=.71+.18*noise+.22*dry+.18*fiber;
+        float2 bank=p-float2(14.7,-6.5);
+        float shore=length(bank*float2(.75,.46))+.51*sin(bank.y*1.2)+dry*.45;
+        float ripples=sin(17*bank.y+2*sin(bank.x*3+_Time.y)+_Time.y*1.3+noise*6);
+        half3 water=lerp(half3(.21,.37,.36),half3(.53,.64,.53),smoothstep(.1,3.2,shore));
+        water+=.11*smoothstep(.93,1,ripples)*smoothstep(.4,.65,dry);
+        pigment=lerp(water,pigment,smoothstep(2.8,3.37,shore));
         pigment*=.83+.17*smoothstep(9,10.2,length(p));
     }
     else

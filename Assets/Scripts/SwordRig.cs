@@ -4,21 +4,23 @@ namespace GuixuMo
 {
     public sealed class SwordRig : MonoBehaviour
     {
-        readonly Transform[] b = new Transform[12];
+        readonly Transform[] b = new Transform[18];
         PlayerController actor;
-        float phase, fall, still;
+        float phase, fall, still, sway, swaySpeed;
         TrailRenderer ribbon;
 
         public static void Bind(Transform root, Mesh mesh, Material material, byte[] ids)
         {
             var rig = root.gameObject.AddComponent<SwordRig>();
-            string[] names={"Hip","Chest","Head","LeftArm","LeftElbow","RightArm","RightElbow","LeftLeg","RightLeg","Hair","Sash","Sword"};
-            int[] parent={-1,0,1,1,3,1,5,0,0,2,0,6};
+            string[] names={"Hip","Chest","Head","LeftArm","LeftElbow","RightArm","RightElbow","LeftLeg","RightLeg","Hair","Sash","Sword","KneeL","KneeR","WristL","WristR","HairEnd","SashEnd"};
+            int[] parent={-1,0,1,1,3,1,5,0,0,2,0,15,7,8,4,6,9,10};
             Vector3[] pivots={new Vector3(0,.96f,0),new Vector3(0,1.1f,0),new Vector3(0,1.65f,0),
                 new Vector3(-.23f,1.5f,0),new Vector3(-.35f,1.12f,.05f),new Vector3(.23f,1.5f,0),new Vector3(.35f,1.12f,.05f),
-                new Vector3(-.12f,.96f,0),new Vector3(.12f,.96f,0),new Vector3(0,1.87f,-.16f),new Vector3(0,1.1f,-.14f),new Vector3(.43f,.694f,.265f)};
-            var bind=new Matrix4x4[12];
-            for(int i=0;i<12;i++)
+                new Vector3(-.12f,.96f,0),new Vector3(.12f,.96f,0),new Vector3(0,1.87f,-.16f),new Vector3(0,1.1f,-.14f),new Vector3(.43f,.694f,.265f),
+                new Vector3(-.124f,.59f,0),new Vector3(.124f,.59f,0),new Vector3(-.43f,.76f,.235f),new Vector3(.43f,.76f,.235f),
+                new Vector3(0,1.45f,-.2f),new Vector3(0,.72f,-.22f)};
+            var bind=new Matrix4x4[parent.Length];
+            foreach(int i in new[]{0,1,2,3,4,5,6,7,8,9,10,12,13,14,15,16,17,11})
             {
                 var t=rig.b[i]=new GameObject(names[i]).transform;
                 t.SetParent(i==0?root:rig.b[parent[i]],false);
@@ -36,7 +38,11 @@ namespace GuixuMo
                     if(v[i].y<.95f){second=v[i].x<0?7:8;
                     // Stabilize the centre fold while allowing the outer panels to follow the stride.
                     mix=Mathf.Lerp(.12f,.43f,Mathf.SmoothStep(0,1,Mathf.Abs(v[i].x)/.22f))*Mathf.InverseLerp(.95f,.12f,v[i].y);}}
-                if(a==9){second=2;mix=Mathf.InverseLerp(1.45f,1.85f,v[i].y);}
+                if(a==9){second=16;mix=Mathf.InverseLerp(1.54f,1.02f,v[i].y);}
+                if(a==10){second=17;mix=Mathf.InverseLerp(.85f,.44f,v[i].y);}
+                if(a==7 || a==8){second=a+5;mix=Mathf.InverseLerp(.7f,.37f,v[i].y);}
+                if((a==3 || a==5) && v[i].y<.8f && v[i].z>.18f && Mathf.Abs(Mathf.Abs(v[i].x)-.43f)<.066f)
+                {a=a==3?14:15;second=a;mix=0;}
                 weights[i]=new BoneWeight{boneIndex0=a,boneIndex1=second,weight0=1-mix,weight1=mix};
             }
             mesh.bindposes=bind; mesh.boneWeights=weights;
@@ -68,7 +74,7 @@ namespace GuixuMo
             fall=Mathf.MoveTowards(fall,Game.I.dead?1:0,dt*2);
             still=run>.01f || cut>.01f || cast>.01f || !Game.I.AtHome?0:still+dt;
             float rest=Mathf.InverseLerp(7,8,still);
-            transform.localPosition=Vector3.up*(.046f*Mathf.Abs(step)+.009f*breathe+.02f*rest);
+            transform.localPosition=Vector3.up*(actor.air+.046f*Mathf.Abs(step)+.009f*breathe+.02f*rest);
             transform.localRotation=Quaternion.Euler(6*run+24*dash-84*fall-76*actor.recoil,0,0);
             b[1].localRotation=Quaternion.Euler(2*breathe+9*cut,step*8+sweep*.58f+(combo==3?360*Mathf.SmoothStep(0,1,a):0),-4*step);
             b[2].localRotation=Quaternion.Euler(8*rest,-sweep*.28f,0);
@@ -81,7 +87,24 @@ namespace GuixuMo
             b[9].localRotation=Quaternion.Euler(5+10*run+13*dash,0,5*breathe-6*step);
             b[10].localRotation=Quaternion.Euler(12*run+8*cut,0,5*step);
             b[11].localRotation=Quaternion.Euler(23+((combo==2?80:56)-23)*cut-21*cast,14*(1-cut),0);
-            ribbon.emitting=cut>.35f && fall==0;
+            float bend=Mathf.Cos(phase)*run;
+            b[12].localRotation=Quaternion.Euler(32*Mathf.Max(0,bend)+42*rest,0,0);
+            b[13].localRotation=Quaternion.Euler(32*Mathf.Max(0,-bend)+42*rest,0,0);
+            b[14].localRotation=Quaternion.Euler(-22*cast,16*cast,12*rest);
+            b[15].localRotation=Quaternion.Euler(-18*cut-15*cast,10*cut,(combo==2?-32:22)*cut);
+            sway=Mathf.SmoothDamp(sway,step*9+sweep*.32f,ref swaySpeed,.15f);
+            b[16].localRotation=Quaternion.Euler(8*run+15*dash,0,sway+5*breathe);
+            b[17].localRotation=Quaternion.Euler(13*run+8*cast,0,-sway);
+            b[11].localPosition=Vector3.zero;
+            if(actor.gliding && fall==0)
+            {
+                b[11].position=actor.transform.position+Vector3.up*(actor.air-.036f)-actor.transform.forward*.6f;
+                b[11].rotation=actor.transform.rotation;
+                b[3].localRotation=Quaternion.Euler(8,0,-67);
+                b[5].localRotation=Quaternion.Euler(8,0,67);
+            }
+            if(actor.gliding && !ribbon.emitting) ribbon.Clear();
+            ribbon.emitting=(actor.gliding || cut>.35f) && fall==0;
         }
     }
 }

@@ -52,9 +52,9 @@ namespace GuixuMo
             Mesh mesh=null;
             try
             {
-                bool hero=id=="Swordsman";
+                bool hero=id=="Swordsman" || id=="Moon";
                 var source=Resources.Load<TextAsset>(id);
-                var map=hero?Resources.Load<TextAsset>("Bones"):null;
+                var map=hero?Resources.Load<TextAsset>(id=="Moon"?"MoonBones":"Bones"):null;
                 byte[] bytes=source?source.bytes:null, bones=map?map.bytes:null;
                 if(!Valid(bytes,bones,hero)) throw new InvalidDataException("Invalid mesh or weights");
                 if(!wash)
@@ -85,6 +85,7 @@ namespace GuixuMo
                         go.AddComponent<MeshFilter>().sharedMesh=mesh;
                         go.AddComponent<MeshRenderer>().sharedMaterial=wash;
                     }
+                    if(!hero) mesh.UploadMeshData(true);
                     return go;
                 }
             }
@@ -99,6 +100,7 @@ namespace GuixuMo
 
         public static void Player(Transform root)
         {
+            if(Game.I.Data.alternateRobe && Load(root,"Moon")) return;
             if(Load(root,"Swordsman")) return;
             if(Load(root,"QingHe")) return;
             ArtModels.BuildCultivator(root,new Color(.77f,.81f,.77f),new Color(.84f,.77f,.63f));
@@ -107,9 +109,24 @@ namespace GuixuMo
         public static void Court(int tier)
         {
             if(!World.ExploreRoot) return;
-            if(tier>0 && !detailed) detailed=Load(World.ExploreRoot,"CourtV4");
-            if((tier==0 || !detailed) && !simple) simple=Load(World.ExploreRoot,"PineCourt");
-            if(!simple && !detailed && tier==0) detailed=Load(World.ExploreRoot,"CourtV4");
+            if(!detailed && !simple)
+            {
+                detailed=Load(World.ExploreRoot,"Grove");
+                if(detailed)
+                {
+                    if(!Load(detailed.transform,"West"))
+                    {
+                        detailed.SetActive(false);Object.Destroy(detailed);detailed=null;
+                    }
+                    else
+                    {
+                        Load(detailed.transform,"Meadow");
+                        for(int i=0;i<5;i++) Load(detailed.transform,"Spray"+i);
+                    }
+                }
+            }
+            if(!detailed && !simple) simple=Load(World.ExploreRoot,"CourtV4");
+            if(!simple && !detailed) simple=Load(World.ExploreRoot,"PineCourt");
             if(!simple && !detailed)
             {
                 simple=new GameObject("Stone steps");

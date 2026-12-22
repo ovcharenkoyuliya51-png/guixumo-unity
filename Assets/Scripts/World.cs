@@ -85,7 +85,7 @@ namespace GuixuMo
             sun.transform.SetParent(parent,false);
             sun.transform.rotation = Quaternion.Euler(53f,-38f,0f);
             sun.type = LightType.Directional;
-            sun.shadows = LightShadows.None;
+            sun.shadows = LightShadows.Soft; sun.shadowStrength=.34f; sun.shadowNormalBias=.28f;
             sun.intensity = .64f;
             sun.color = new Color(1f,.985f,.93f);
             RebuildMarkers(data);
@@ -522,11 +522,14 @@ namespace GuixuMo
             tier = Mathf.Clamp(t, 0, 2);
             InkMesh.Court(tier);
             InkFxPool.SetTier(tier);
-            QualitySettings.shadows = tier == 2 ? ShadowQuality.All : ShadowQuality.Disable;
-            QualitySettings.antiAliasing = tier == 2 ? 2 : 0;
-            QualitySettings.pixelLightCount = tier == 2 ? 2 : 1;
+            QualitySettings.shadows = ShadowQuality.All;
+            QualitySettings.antiAliasing = 4;
+            QualitySettings.pixelLightCount = 3;
             QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = tier == 0 ? 30 : 60;
+            QualitySettings.anisotropicFiltering=AnisotropicFiltering.ForceEnable;
+            QualitySettings.shadowDistance=42f;
+            QualitySettings.shadowResolution=ShadowResolution.High;
+            Application.targetFrameRate = tier == 0 ? 30 : (tier==1?45:60);
         }
     }
 }

@@ -11,7 +11,7 @@ namespace GuixuMo.EditorTools
             if(!ok) throw new System.InvalidOperationException(label);
         }
 
-        [MenuItem("GuixuMo/Check V4")]
+        [MenuItem("GuixuMo/Check V5.3")]
         public static void Run()
         {
             Require(World.Safe(World.Spawn),"Spawn");
@@ -45,13 +45,14 @@ namespace GuixuMo.EditorTools
                 var shader=Resources.Load<Shader>(id);
                 Require(shader && shader.isSupported && !ShaderUtil.ShaderHasError(shader),id);
             }
-            foreach(string id in new[]{"Swordsman","CourtV4","PineCourt","QingHe"})
+            foreach(string id in new[]{"Swordsman","Moon","West","Grove","Meadow","Spray0","Spray1","Spray2","Spray3","Spray4","CourtV4","PineCourt","QingHe"})
             using(var r=new BinaryReader(new MemoryStream(Resources.Load<TextAsset>(id).bytes)))
             {
                 int n=r.ReadInt32(),f=r.ReadInt32();
                 Require(n>0 && n<65536 && f>0 && r.BaseStream.Length==8+15*n+6*f,id);
                 r.BaseStream.Position+=15*n;
                 for(int i=0;i<3*f;i++) Require(r.ReadUInt16()<n,id);
+                if(id=="Moon") Require(Resources.Load<TextAsset>("MoonBones").bytes.Length==n,"Moon weights");
                 if(id=="Swordsman") Require(Resources.Load<TextAsset>("Bones").bytes.Length==n,"Weights");
             }
             if(Application.isPlaying)
@@ -59,11 +60,11 @@ namespace GuixuMo.EditorTools
                 var g=Game.I;
                 Require(g && g.player,"Player");
                 var skin=g.player.GetComponentInChildren<SkinnedMeshRenderer>();
-                Require(skin && skin.bones.Length==12,"Rig");
+                Require(skin && skin.bones.Length==18,"Rig");
                 if(g.AtHome) foreach(var enemy in g.enemies)
                     Require(!enemy || !World.Safe(enemy.transform.position),"Enemy in home");
             }
-            Debug.Log("GuixuMo V4 checks passed");
+            Debug.Log("GuixuMo V5.3 checks passed");
         }
     }
 }

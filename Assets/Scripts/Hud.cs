@@ -4,15 +4,16 @@ using UnityEngine;
 namespace GuixuMo
 {
     [DefaultExecutionOrder(-100)]
-    public class Hud : MonoBehaviour
+    public partial class Hud : MonoBehaviour
     {
         public static Vector2 MoveAxis;
         public static Vector2 LookDelta;
         const float VW = 1600f, VH = 720f;
         float _s = 1f, _ox = 0f, _oy = 0f;
-        int _joyId = -1; Vector2 _joyCenter, _joyPos;
+        TravelPad pad;
+        bool inspectMove;
         int _lookId = -1; Vector2 _lookLast;
-        bool _joyMouse, _lookMouse;
+        bool _lookMouse;
         readonly List<Vector2> _taps = new List<Vector2>();
         Texture2D _disc;
         Texture2D _white;
@@ -25,14 +26,16 @@ namespace GuixuMo
         {
             _white = new Texture2D(1, 1, TextureFormat.RGBA32, false); _white.SetPixel(0, 0, Color.white); _white.Apply(false);
             Input.multiTouchEnabled=true; Input.simulateMouseWithTouches = false;
+            pad=TravelPad.Create(transform);
+            pad.gameObject.SetActive(false);
             _font = Resources.Load<Font>("GuixuSans");
             if (_font == null) _font = Font.CreateDynamicFontFromOSFont(new[] { "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback" }, 28);
         }
 
-        static readonly Vector2 Pad = new Vector2(180,512);
         void Release()
         {
-            _joyId=_lookId=-1; _joyMouse=_lookMouse=false;
+            if(pad) pad.Cancel();
+            _lookId=-1; _lookMouse=false;
             MoveAxis=LookDelta=Vector2.zero;
         }
         void OnDisable(){ Release(); }
@@ -43,11 +46,6 @@ namespace GuixuMo
         {
             d.y=-d.y;
             return d.normalized*Mathf.InverseLerp(4,76,d.magnitude);
-        }
-        void BeginPad(Vector2 v)
-        {
-            _joyCenter=(v-Pad).sqrMagnitude<=110*110 ? Pad : v;
-            _joyPos=v;
         }
         bool showFps;
         int frameSamples;
@@ -71,8 +69,10 @@ namespace GuixuMo
             MoveAxis=Vector2.zero;
             _taps.Clear();
             bool play=g.State==GameState.Playing && !g.dead && string.IsNullOrEmpty(g.panel);
+            if(pad.gameObject.activeSelf!=play) pad.gameObject.SetActive(play);
             if(!play) Release();
-            bool joySeen=false,lookSeen=false;
+            else { pad.Layout(); pad.Poll(); MoveAxis=pad.Axis; }
+            bool lookSeen=false;
             for(int i=0;i<Input.touchCount;i++)
             {
                 var t=Input.GetTouch(i);
@@ -80,18 +80,12 @@ namespace GuixuMo
                 bool began=t.phase==TouchPhase.Began;
                 if(began) _taps.Add(new Vector2(t.position.x,H-t.position.y));
                 if(!play || t.phase==TouchPhase.Canceled || t.phase==TouchPhase.Ended) continue;
-                if(began && _joyId<0 && v.x<465 && v.y>350)
-                {
-                    _joyId=t.fingerId; BeginPad(v);
-                }
-                else if(began && _lookId<0 && v.x>520 && v.y>70 && v.y<540 && !OverButton(v))
+                if(began && _lookId<0 && v.x>520 && v.y>70 && v.y<540 && !OverButton(v))
                 {
                     _lookId=t.fingerId; _lookLast=v;
                 }
-                if(t.fingerId==_joyId){joySeen=true; _joyPos=v;}
                 if(t.fingerId==_lookId){lookSeen=true; LookDelta+=v-_lookLast; _lookLast=v;}
             }
-            if(!joySeen) _joyId=-1;
             if(!lookSeen) _lookId=-1;
             if(!play)
             {
@@ -103,14 +97,11 @@ namespace GuixuMo
                 Vector2 v=ToVirtual(Input.mousePosition,W,H);
                 if(Input.GetMouseButtonDown(0))
                 {
-                    if(v.x<465 && v.y>350){_joyMouse=true; BeginPad(v);}
-                    else if(v.x>520 && v.y>70 && v.y<540 && !OverButton(v)){_lookMouse=true; _lookLast=v;}
+                    if(v.x>520 && v.y>70 && v.y<540 && !OverButton(v)){_lookMouse=true; _lookLast=v;}
                 }
-                if(_joyMouse) _joyPos=v;
                 if(_lookMouse){LookDelta+=v-_lookLast; _lookLast=v;}
             }
-            else _joyMouse=_lookMouse=false;
-            if(joySeen || _joyMouse) MoveAxis=StickAxis(_joyPos-_joyCenter);
+            else _lookMouse=false;
             // 键盘
             Vector2 key = Vector2.zero;
             if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) key.y += 1f;
@@ -125,6 +116,9 @@ namespace GuixuMo
 
         void HandleKeys(Game g)
         {
+            if(Input.GetKeyDown(KeyCode.T)) g.ToggleLock();
+            if(Input.GetKeyDown(KeyCode.G)) g.player.Fly();
+            if(Input.GetKeyDown(KeyCode.V)) g.player.Lift();
             if (Input.GetKeyDown(KeyCode.J)) g.PlayerAttack();
             if (Input.GetKeyDown(KeyCode.Alpha1)) g.UseSkillSlot(0);
             if (Input.GetKeyDown(KeyCode.Alpha2)) g.UseSkillSlot(1);
@@ -152,7 +146,7 @@ namespace GuixuMo
         bool OverButton(Vector2 v)
         {
             // 右下战斗区、右上菜单区、左下摇杆区、左侧快捷按钮区不触发镜头拖动
-            if (v.x > 1140f && v.y > 300f) return true;
+            if (v.x > 1040f && v.y > 295f) return true;
             if (v.x > 1020f && v.y < 150f) return true;
             if (v.x < 320f && v.y > 380f) return true;
             if (v.x < 150f && v.y > 110f && v.y < 250f) return true;
@@ -194,6 +188,9 @@ namespace GuixuMo
         {
             Color baseC = tint ?? new Color(0.10f, 0.14f, 0.15f, 0.88f);
             Fill(vr, baseC);
+            Fill(new Rect(vr.x-5*_s,vr.y-4*_s,10*_s,vr.height+8*_s),Brass);
+            Fill(new Rect(vr.xMax-5*_s,vr.y-4*_s,10*_s,vr.height+8*_s),Brass);
+            Fill(new Rect(vr.x+14*_s,vr.y+15*_s,5*_s,30*_s),Lacquer);
             Fill(new Rect(vr.x, vr.y, vr.width, 2 * _s), new Color(0.86f, 0.84f, 0.78f, 0.55f));
             Fill(new Rect(vr.x, vr.y + vr.height - 2 * _s, vr.width, 2 * _s), new Color(0.86f, 0.84f, 0.78f, 0.30f));
             Fill(new Rect(vr.x, vr.y, 2 * _s, vr.height), new Color(0.86f, 0.84f, 0.78f, 0.35f));
@@ -221,8 +218,7 @@ namespace GuixuMo
 
         bool Btn(Rect vr, string text, bool small = false, bool highlight = false)
         {
-            Fill(vr, highlight ? new Color(0.42f, 0.36f, 0.24f, 0.92f) : new Color(0.17f, 0.23f, 0.24f, 0.86f));
-            Fill(new Rect(vr.x, vr.y, vr.width, 1.5f * _s), new Color(0.82f, 0.80f, 0.74f, 0.35f));
+            BrushButton(vr,highlight);
             bool tap = ConsumeTap(vr);
             bool gui = GUI.Button(vr, text, small ? _btnSmall : _btn);
             return tap || gui;
@@ -276,27 +272,18 @@ namespace GuixuMo
 
         void DrawSplash(Game g)
         {
-            Fill(VR(0, 0, VW, VH), new Color(0.90f, 0.88f, 0.82f, 0.97f));
-            // 远山层叠
-            for (int i = 0; i < 4; i++)
-            {
-                float y = 360f + i * 34f;
-                float alpha = 0.10f + i * 0.08f;
-                Fill(VR(0, y + 40, VW, 360 - i * 30), new Color(0.30f, 0.38f, 0.38f, alpha));
-                Fill(VR(-50 + i * 90, y, 520 - i * 60, 60), new Color(0.28f, 0.36f, 0.36f, alpha * 0.9f));
-                Fill(VR(700 - i * 70, y + 30, 620 + i * 40, 70), new Color(0.26f, 0.34f, 0.35f, alpha * 0.9f));
-            }
-            Fill(VR(0, 0, VW, VH), new Color(0.90f, 0.88f, 0.82f, 0.35f));
-            Label(VR(0, 140, VW, 130), "归 墟 · 墨", new Color(0.13f, 0.17f, 0.18f), true, false, true);
-            Label(VR(0, 250, VW, 50), "水墨国风 · 开放世界刷宝 ARPG", new Color(0.30f, 0.36f, 0.36f), true);
-            Label(VR(0, 300, VW, 40), "遁光入山海　秘境取天工", new Color(0.40f, 0.44f, 0.42f), true, true);
+            PaintScroll();
+            Label(VR(0,134,VW,125),"归  墟  墨",new Color(.08f,.2f,.19f),true,false,true);
+            Fill(VR(781,271,38,70),Lacquer);
+            Label(VR(780,269,40,72),"松\n庭",Color.white,true,true);
+            Label(VR(0,371,VW,44),"云  起  青  山    ·    剑  入  归  墟",new Color(.18f,.29f,.27f),true,true);
             if (Btn(VR(620, 470, 360, 76), "踏 入 归 墟")) g.State = g.Data.hasSave ? GameState.Menu : GameState.RootSelect;
-            Label(VR(0, 660, VW, 36), "Unity 引擎 · 安卓横屏 · 本地存档", new Color(0.45f, 0.47f, 0.44f), true, true);
+            Label(VR(0, 660, VW, 36), "松庭卷    /    5.3", new Color(0.45f, 0.47f, 0.44f), true, true);
         }
 
         void DrawMenu(Game g)
         {
-            Fill(VR(0, 0, VW, VH), new Color(0.88f, 0.86f, 0.80f, 0.94f));
+            PaintScroll();
             Fill(VR(480, 50, 640, 620), new Color(0.10f, 0.14f, 0.15f, 0.86f));
             Fill(VR(480, 50, 640, 2 * _s), new Color(0.86f, 0.84f, 0.78f, 0.5f));
             Label(VR(500, 80, 600, 90), "归墟 · 墨", new Color(0.94f, 0.92f, 0.86f), true, false, true);
@@ -309,10 +296,10 @@ namespace GuixuMo
             if (Btn(VR(560, 366, 480, 70), "新游戏")) g.State = GameState.RootSelect;
             if (Btn(VR(560, 452, 480, 70), "画质：" + QualityName(d.qualityTier))) { g.ChangeQuality((d.qualityTier + 1) % 3); }
             if (Btn(VR(560, 538, 480, 70), "返回封面")) g.State = GameState.Splash;
-            Label(VR(500, 624, 600, 32), "品质档位仅影响同屏密度的表现与帧率目标", new Color(0.62f, 0.66f, 0.64f), true, true);
+            Label(VR(500, 624, 600, 32), "各档保留完整模型、阴影与特效，仅调整目标帧率", new Color(0.62f, 0.66f, 0.64f), true, true);
         }
 
-        string QualityName(int t) { return t == 0 ? "省电 30帧" : t == 1 ? "均衡 60帧" : "精细 60帧"; }
+        string QualityName(int t) { return t == 0 ? "高清 30帧" : t == 1 ? "高清 45帧" : "高清 60帧"; }
 
         void DrawRootSelect(Game g)
         {
@@ -339,6 +326,8 @@ namespace GuixuMo
                 if (Btn(VR(x + 40, 366, 190, 50), sel ? "已祈愿此灵根" : "祈愿此灵根", true, sel)) g.alchemySelected = i;
             }
             Label(VR(70, 462, 1460, 96), "随机项：主灵根资质（天/上/良/凡）、副灵根数量（0~2）与五行、副灵根资质、是否极品先天灵根，全部在进入世界时生成。\n相同祈愿每次开局也可能得到不同的纯度与副灵根。", new Color(0.32f, 0.36f, 0.34f), false, true);
+            if(Btn(VR(475,620,300,64),"松青 · 男修",false,!g.nextRobe)) g.nextRobe=false;
+            if(Btn(VR(825,620,300,64),"月白 · 女修",false,g.nextRobe)) g.nextRobe=true;
             if (Btn(VR(1180, 620, 320, 68), "开始游戏", false, true))
             {
                 g.alchemySelected = 0; g.bagPage = 0; g.refineTargetSlot = -1; g.selectedInvSlot = -1;
@@ -358,11 +347,23 @@ namespace GuixuMo
             if (g.panel == "dead") { DrawDeath(g); return; }
             if (!string.IsNullOrEmpty(g.panel)) { DrawToasts(g); DrawPanel(g); return; }
             DrawTopStatus(g);
+            Compass(g);
+            TargetPanel(g);
             if(showFps)
             {
                 var rFps=VR(24,663,310,35);
                 Fill(rFps,new Color(.05f,.1f,.11f,.72f));
                 Label(rFps,frameInfo,Color.white,true,true);
+            }
+            if(inspectMove && g.player)
+            {
+                var r=VR(173,156,410,110);
+                Fill(r,new Color(.04f,.1f,.11f,.83f));
+                var pos=g.player.transform.position;
+                string info="V5.3  "+pad.Source+"  触点 "+Input.touchCount+"  ID "+(pad.Pointer==-99?"—":pad.Pointer.ToString())+
+                    "\n输入 "+MoveAxis.ToString("F2")+"   速度 "+g.player.actualSpeed.ToString("F2")+
+                    "\n坐标 "+new Vector2(pos.x,pos.z).ToString("F2")+"   帧 "+g.player.motionFrame;
+                Label(r,info,Color.white,true,true);
             }
             if (!g.dead) DrawMoveControls(g);
             DrawToasts(g);
@@ -432,26 +433,22 @@ namespace GuixuMo
         {
             // 以 1600x720 设计分辨率为基准，整套控件按屏幕等比缩放（ComputeView）；
             // 右下技能区使用明确分区，所有按钮互不重叠，触摸热区不小于 96x64 设计像素。
-            // 摇杆
-            Vector2 center = _joyId >= 0 || _joyMouse ? _joyCenter : new Vector2(180, 512);
-            Vector2 knob = _joyId >= 0 || _joyMouse ? _joyPos : center;
-            DrawCircle(center, 82f, new Color(0.12f, 0.16f, 0.17f, 0.32f));
-            DrawCircle(center, 66f, new Color(0.20f, 0.26f, 0.27f, 0.32f));
-            Vector2 delta = knob - center; if (delta.magnitude > 78f) delta = delta.normalized * 78f;
-            DrawCircle(center + delta, 32f, new Color(0.80f, 0.78f, 0.72f, 0.50f));
-
+            if(Seal(1100,550,46,g.lockTarget?"解除":"锁定",true)) g.ToggleLock();
+            if(Seal(1100,652,46,"轻跃",g.player.jump<=0)) g.player.Lift();
+            if(Seal(1214,663,45,g.player.gliding?"落地":"御剑",g.player.glideStamina>=1 || g.player.gliding)) g.player.Fly();
+            if(g.player.glideStamina<4.49f) Bar(VR(670,634,260,26),g.player.glideStamina/4.5f,new Color(.32f,.56f,.54f),"御剑 · "+g.player.glideStamina.ToString("0.0"));
             if(Seal(1482,610,78,"攻击",true)) g.PlayerAttack();
             for(int i=0;i<3;i++)
             {
                 int id=g.Data.activeSlots[i];
                 if(i>=GD.ActiveSlots(g.Data.stage) || id<0 || id>=GD.Actives.Length) continue;
-                string label=ShortName(GD.Actives[id].name);
+                string label=id==0?"剑诀":ShortName(GD.Actives[id].name);
                 if(g.skillCd[id]>.05f) label+="\n"+g.skillCd[id].ToString("0.0");
-                if(Seal(i==0?1346:1214,i==0?646:(i==1?578:465),51,label,g.skillCd[id]<=.05f)) g.UseSkillSlot(i);
+                if(Seal(i==0?1346:1214,i==0?646:(i==1?557:445),51,label,g.skillCd[id]<=.05f)) g.UseSkillSlot(i);
             }
             if(Seal(1364,485,51,"遁光\n"+g.player.dashCharges,g.player.dashCharges>0)) g.Dash(MoveAxis);
             bool art=g.Data.artifactMain>=0 && (g.Data.artifactMask & (1<<g.Data.artifactMain))!=0;
-            if(Seal(1502,452,50,(art?ShortName(GD.Artifacts[g.Data.artifactMain].name):"法宝")+(g.artifactCd>.05f?"\n"+g.artifactCd.ToString("0.0"):""),art && g.artifactCd<=.05f)) g.UseArtifact();
+            if(Seal(1502,452,50,(art?(g.Data.artifactMain==0?"飞剑":ShortName(GD.Artifacts[g.Data.artifactMain].name)):"法宝")+(g.artifactCd>.05f?"\n"+g.artifactCd.ToString("0.0"):""),art && g.artifactCd<=.05f)) g.UseArtifact();
             int pills=GD.PillCount(g.Data,0);
             if(Seal(1294,369,45,"回春\n"+pills,pills>0)) g.UsePill(0);
             if((g.nearInteract!=null || g.inSecret) && Seal(1420,350,46,"交互",true)) g.Interact();
@@ -486,7 +483,8 @@ namespace GuixuMo
         {
             var p=new Vector2(x,y);
             DrawCircle(p,r,new Color(.84f,.78f,.61f,ready ? .76f:.32f));
-            DrawCircle(p,r-3,new Color(.055f,.15f,.16f,ready ? .9f:.77f));
+            DrawCircle(p,r-3,r>65?Lacquer:new Color(.055f,.15f,.16f,ready ? .9f:.77f));
+            DrawCircle(p+new Vector2(0,-r*.76f),3.4f,Brass);
             Rect hit=VR(x-r,y-r,r*2,r*2);
             Label(hit,label,ready?new Color(1,.95f,.8f):new Color(.8f,.83f,.82f),true,r<60);
             return Hit(hit);
@@ -930,7 +928,8 @@ namespace GuixuMo
             if (Btn(VR(560, 344, 480, 56), "立即存档")) { g.SaveAll(); g.Toast("已存档"); }
             Label(VR(560, 412, 480, 56), "操作：左侧摇杆移动 · 右下攻击/技能/遁光/法宝/交互\n右半屏空白处拖动转视角 · 靠近地标按交互", new Color(0.70f, 0.74f, 0.72f), true, true);
             if (Btn(VR(560, 486, 480, 54), "返回主菜单（自动存档）", false, false)) g.ReturnToMenu();
-            if(Btn(VR(560,614,480,46),"显示帧率与最慢帧 · "+(showFps?"开":"关"),true))
+            if(Btn(VR(805,614,235,46),"移动调试 · "+(inspectMove?"开":"关"),true)) inspectMove=!inspectMove;
+            if(Btn(VR(560,614,235,46),"显示帧率 · "+(showFps?"开":"关"),true))
             {
                 showFps=!showFps; frameSamples=0; elapsed=longest=0; frameInfo="采样中";
             }

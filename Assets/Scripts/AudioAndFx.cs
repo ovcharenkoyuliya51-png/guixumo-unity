@@ -85,7 +85,7 @@ namespace GuixuMo
 
         public static void SetTier(int qualityTier)
         {
-            if(I) I._maxParticles=qualityTier==0?45:(qualityTier==1?90:140);
+            if(I) I._maxParticles=180;
         }
         public static void Init(int qualityTier)
         {

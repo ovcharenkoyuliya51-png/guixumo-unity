@@ -66,6 +66,22 @@ namespace GuixuMo
                 stroke.transform.rotation=rot*Quaternion.Euler(0,18,9);
             }
         }
+        public static void Hit(Vector3 p,bool critical)
+        {
+            for(int i=0;i<(critical?7:3);i++)
+            {
+                var spark=Arc(p+Vector3.up,critical?new Color(1,.78f,.4f):Color.white,.84f,48,.09f,.23f,120,.39f,.06f);
+                spark.transform.rotation=Quaternion.Euler(i*27,51*i,60);
+            }
+        }
+        public static void Finisher(Vector3 p)
+        {
+            for(int i=0;i<3;i++)
+            {
+                var moon=Arc(p+Vector3.up*(.58f+i*.28f),i==1?Color.white:new Color(.3f,.63f,.61f),3.45f,225,.22f,.37f,310,.22f,.21f);
+                moon.transform.rotation=Quaternion.Euler(8,i*120,0);
+            }
+        }
         public static void Skill(int id,Transform caster,Vector3 dir,Vector3 target,Color c)
         {
             if(id==0){ Slash(caster.position,dir,new Color(.49f,.89f,.88f),4,.7f);return; }

@@ -11,7 +11,7 @@ namespace GuixuMo
 
         public static void Burst(Vector3 pos, Color color, int count = 14, float speed = 5f, float size = 0.24f, float life = 0.55f)
         {
-            if (Game.I == null || Game.I.look != null && Game.I.look.tier == 0) count = Mathf.Max(4, count / 2);
+            
             // 优先走对象池墨雾：避免每次命中都 new 材质/GameObject（移动端 GC 大头）
             if (InkFxPool.I != null) { InkFxPool.Mist(pos, color, Mathf.Min(10, count), Mathf.Max(1.0f, speed * 0.35f)); return; }
             var g = GameObject.CreatePrimitive(PrimitiveType.Sphere);
@@ -106,9 +106,23 @@ namespace GuixuMo
     {
         public Transform body;
         public float recoil;
-        public float stride;
+        public float stride, actualSpeed;
+        public int motionFrame;
         public float speed = 7.5f;
         public bool gliding;
+        public float air, jump;
+        public void Lift()
+        {
+            if(gliding){gliding=false;return;}
+            if(jump>0 || glideStamina<1f) return;
+            jump=.65f;
+            Fx.Ring(transform.position,new Color(.55f,.84f,.82f),1.4f,.34f);
+        }
+        public void Fly()
+        {
+            if(!gliding && glideStamina<1) return;
+            gliding=!gliding; jump=0;
+        }
         public float glideStamina = 4.5f, glideTimer;
         public float invulnerable = 0f;
         public float dashCd = 0f;
@@ -140,18 +154,24 @@ namespace GuixuMo
             // 乘脉：靠近已激活灵脉节点并移动时短暂加速
             if (wish.sqrMagnitude > 0.02f && g.MoveSpeedBonus > 0) sp *= 1f + g.MoveSpeedBonus;
             Vector3 move = wish * sp;
-            if (gliding && transform.position.y > 0.05f)
+            if(gliding)
             {
-                // 空中滑翔
-                glideTimer -= dt;
-                if (glideTimer <= 0f) transform.position = new Vector3(transform.position.x, Mathf.MoveTowards(transform.position.y, 0f, 8f * dt), transform.position.z);
+                glideStamina=Mathf.Max(0,glideStamina-dt);
+                if(glideStamina<=0) gliding=false;
             }
+            else glideStamina=Mathf.Min(4.5f,glideStamina+.75f*dt);
+            jump=Mathf.Max(0,jump-dt);
+            air=Mathf.MoveTowards(air,gliding?1.52f:1.3f*Mathf.Sin(jump*Mathf.PI/.65f),dt*7);
             var next = transform.position + move * dt;
             // 世界边界
             float lim = 610f;
             if(!g.inSecret) { next.x = Mathf.Clamp(next.x, -lim, lim); next.z = Mathf.Clamp(next.z, -lim, lim); }
             next.y = Mathf.MoveTowards(transform.position.y, World.GroundY(next), 12f * dt);
+            Vector3 before=transform.position;
             transform.position = next;
+            Vector3 delta=transform.position-before;
+            actualSpeed=dt>0 ? new Vector2(delta.x,delta.z).magnitude/dt : 0;
+            motionFrame=Time.frameCount;
             if (wish.sqrMagnitude > .0001f)
             {
                 bodyYaw = Mathf.Atan2(wish.x, wish.z) * Mathf.Rad2Deg;
@@ -201,6 +221,8 @@ namespace GuixuMo
         public bool staticShield;
         public float shieldHp = 0f;
         public Transform visual;
+        public bool meleePending;
+        public Vector3 warningAt;
         public float wobble;
         public Vector3 homePos;
         public bool isWorldBoss;

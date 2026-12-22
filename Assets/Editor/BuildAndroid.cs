@@ -11,6 +11,21 @@ namespace GuixuMo.EditorTools
         [MenuItem("GuixuMo/Build Android APK")]
         public static void Build()
         {
+            PreExport();
+            string path = EditorUtility.SaveFilePanel("保存 APK", "", "GuixuMo-5.3.apk", "apk");
+            if (!string.IsNullOrEmpty(path)) Export(path);
+        }
+
+        // Unity Build Automation pre-export method. Leave the target's signing configuration intact.
+        public static void PreExport()
+        {
+            if(EditorUserBuildSettings.activeBuildTarget!=BuildTarget.Android)
+                throw new UnityEditor.Build.BuildFailedException("Select Android before exporting V5.3.");
+            ValidateAssets();
+            PlayerSettings.bundleVersion="5.3.0";
+            PlayerSettings.Android.bundleVersionCode=Mathf.Max(50300,PlayerSettings.Android.bundleVersionCode);
+            EditorUserBuildSettings.buildAppBundle=false;
+            EditorUserBuildSettings.exportAsGoogleAndroidProject=false;
             PlayerSettings.companyName = "GuixuMo";
             PlayerSettings.productName = "归墟墨";
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, "com.guixumo.inkarpg");
@@ -19,19 +34,41 @@ namespace GuixuMo.EditorTools
             PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevelAuto;
             PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
-            PlayerSettings.Android.useCustomKeystore = false;
+
             PlayerSettings.colorSpace = ColorSpace.Gamma;
             PlayerSettings.gpuSkinning = true;
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3, UnityEngine.Rendering.GraphicsDeviceType.Vulkan });
             AssetDatabase.SaveAssets();
-            var scenes = new[] { "Assets/Scenes/Main.unity" };
-            string path = EditorUtility.SaveFilePanel("保存 APK", "", "GuixuMo.apk", "apk");
-            if (string.IsNullOrEmpty(path)) return;
-            var report = BuildPipeline.BuildPlayer(scenes, path, BuildTarget.Android, BuildOptions.None);
-            if (report.summary.result == BuildResult.Succeeded)
-                EditorUtility.DisplayDialog("打包成功", "APK 已生成：\n" + path, "好");
-            else
-                EditorUtility.DisplayDialog("打包失败", "请确认已安装 Android Build Support 模块，并查看 Console 报错。", "好");
+        }
+
+        static void ValidateAssets()
+        {
+            const string root="Assets/Resources/";
+            foreach(var id in new[]{"Swordsman","Moon","Grove","West","Meadow","Spray0","Spray1","Spray2","Spray3","Spray4","PineCourt","CourtV4","QingHe"})
+            {
+                bool hero=id=="Swordsman" || id=="Moon";
+                var data=System.IO.File.ReadAllBytes(root+id+".bytes");
+                var map=hero?System.IO.File.ReadAllBytes(root+(id=="Moon"?"MoonBones":"Bones")+".bytes"):null;
+                if(!InkMesh.Valid(data,map,hero)) throw new UnityEditor.Build.BuildFailedException("Invalid V5.3 mesh: "+id);
+            }
+            foreach(string file in new[]{"SilkWash.shader","InkBackup.shader","Stroke.shader","GuixuSans.ttf"})
+                if(!System.IO.File.Exists(root+file)) throw new UnityEditor.Build.BuildFailedException("Missing "+file);
+            if(!System.IO.File.Exists("Assets/Scenes/Main.unity")) throw new UnityEditor.Build.BuildFailedException("Missing Main scene");
+            Debug.Log("GuixuMo V5.3 asset preflight passed");
+        }
+
+        public static void BuildBatch()
+        {
+            PreExport();
+            System.IO.Directory.CreateDirectory("Builds/Android");
+            Export("Builds/Android/GuixuMo-5.3.apk");
+        }
+        static void Export(string path)
+        {
+            var report=BuildPipeline.BuildPlayer(new[]{"Assets/Scenes/Main.unity"},path,BuildTarget.Android,BuildOptions.None);
+            if(report.summary.result!=BuildResult.Succeeded || !System.IO.File.Exists(path))
+                throw new UnityEditor.Build.BuildFailedException("Android build failed: "+report.summary.result);
+            Debug.Log("V5.3 APK "+path);
         }
 
         [MenuItem("GuixuMo/Open Main Scene")]

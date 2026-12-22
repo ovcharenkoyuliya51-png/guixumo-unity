@@ -123,14 +123,8 @@ namespace GuixuMo
 
         void LoadSettingsQuality()
         {
-            if (!Data.hasSave)
-            {
-                int t = 1;
-                if (SystemInfo.systemMemorySize > 0 && SystemInfo.systemMemorySize < 3800) t = 0;
-                if (SystemInfo.processorCount <= 4) t = 0;
-                if (SystemInfo.systemMemorySize >= 7000 && SystemInfo.processorCount >= 8) t = 2;
-                Data.qualityTier = t;
-            }
+            if(!Data.hasSave || !Data.hqConfigured) Data.qualityTier=2;
+            Data.hqConfigured=true;
         }
 
         void BuildWorld()
@@ -139,7 +133,7 @@ namespace GuixuMo
             if (camGo.GetComponent<Camera>() == null) camGo.AddComponent<Camera>();
             var camera = camGo.GetComponent<Camera>();
             if (!FindObjectOfType<AudioListener>()) camGo.AddComponent<AudioListener>();
-            camera.fieldOfView = 46f;
+            camera.allowMSAA=true; camera.renderingPath=RenderingPath.Forward; camera.fieldOfView = 46f;
             camera.nearClipPlane = 0.25f;
             camera.farClipPlane = 1200f;
             camera.clearFlags = CameraClearFlags.SolidColor;
@@ -289,6 +283,8 @@ namespace GuixuMo
             Vector2 axis = Hud.MoveAxis;
             player.camYaw = cam.yaw;
             player.Tick(Time.deltaTime, axis, cam.yaw);
+            if(lockTarget && (lockTarget.dead || AtHome || Vector3.Distance(lockTarget.transform.position,player.transform.position)>18)) lockTarget=null;
+            if(lockTarget && player.attackAnim<=0 && player.castAnim<=0) FaceTarget(lockTarget.transform.position-player.transform.position);
             UpdateMoveBonus();
             // 交互点扫描
             UpdateNearInteract();
@@ -354,6 +350,18 @@ namespace GuixuMo
         }
 
         // ===================== 战斗 =====================
+        public Enemy lockTarget;
+        public void ToggleLock()
+        {
+            if(lockTarget){ lockTarget=null; return; }
+            lockTarget=NearestEnemy(player.transform.position,15);
+            if(!lockTarget) Toast("附近没有可锁定的敌人");
+        }
+        Enemy Aim(float range)
+        {
+            if(lockTarget && !lockTarget.dead && Vector3.Distance(lockTarget.transform.position,player.transform.position)<=range) return lockTarget;
+            return NearestEnemy(player.transform.position,range);
+        }
         public Enemy NearestEnemy(Vector3 pos, float maxDist, bool includeBoss = true)
         {
             Enemy best = null; float bd = maxDist * maxDist;
@@ -379,10 +387,11 @@ namespace GuixuMo
             if (State != GameState.Playing || dead || inSecret && !secretRunning) return;
             if (attackCd > 0f) { bufferedAttackAt = Time.time; return; }
             float interval = Mathf.Max(0.30f, 0.42f - Mathf.Min(0.12f, stats.cdr * 0.002f));
+            player.gliding=false;
             if (comboResetTimer <= 0) comboIndex = 0;
             attackCd = interval; attackAnim = interval; comboIndex = (comboIndex % 3) + 1; comboResetTimer = 1.2f;
             player.attackAnim = .30f;
-            var target = NearestEnemy(player.transform.position, 8.5f);
+            var target = Aim(8.5f);
             Vector3 fwd = player.transform.forward;
             if (target != null) { Vector3 td = target.transform.position - player.transform.position; td.y = 0f; if (td.sqrMagnitude > 0.01f) fwd = td.normalized; FaceTarget(fwd); }
             StartCoroutine(Swing(fwd, comboIndex, player.transform.position, inSecret));
@@ -397,6 +406,7 @@ namespace GuixuMo
             float radius = comboIndex == 3 ? 3.3f : 2.6f;
             Vector3 center = player.transform.position + Vector3.up * 1.1f + fwd * 1.9f;
             Fx.Slash(player.transform.position, fwd, comboIndex == 3 ? new Color(0.72f, 0.80f, 0.76f) : new Color(0.80f, 0.84f, 0.80f), comboIndex == 3 ? 4.4f : 3.4f, comboIndex == 3 ? 1.0f : 0.6f);
+            if(comboIndex==3) InkStroke.Finisher(player.transform.position);
             if (comboIndex == 3) Fx.Ring(player.transform.position, new Color(0.55f, 0.66f, 0.64f), radius + 0.7f, 0.35f);
             HitArc(center, radius, stats.atk * 0.9f * mul, Data.mainRoot, true);
             if (comboIndex == 3 && stats.legendSwordArray)
@@ -450,6 +460,7 @@ namespace GuixuMo
             if (crit) dmg *= stats.critDmg * 0.01f;
             if (Time.time < damageBuffUntil) dmg *= 1.25f;
             if (e.eliteAffix == 1 && e.shieldHp > 0f) dmg *= 0.7f;
+            if(crit || e==lockTarget) InkStroke.Hit(e.transform.position,crit);
             e.TakeDamage(dmg * 1f, crit, elem, player.transform.position);
             if (e.boss && e.shieldHp > 0) { }
         }
@@ -466,11 +477,12 @@ namespace GuixuMo
             if (mp < cost) { Toast("灵力不足"); return; }
             float cdr = 1f - stats.cdr * 0.01f;
             skillCd[sid] = def.cd * cdr; mp -= cost;
+            player.gliding=false;
             player.castAnim = 0.3f;
             Sfx.Play("cast");
             int lv = Data.skillLevels[sid];
             float skillMult = (1f + lv * 0.08f) * (1f + Mathf.Clamp(stats.skillDmg, -0.3f, 2f));
-            var target = NearestEnemy(player.transform.position, 11f);
+            var target = Aim(11f);
             Vector3 tdir = player.transform.forward; Vector3 tpos = player.transform.position + tdir * 5f;
             if (target != null) { Vector3 td = target.transform.position - player.transform.position; td.y = 0f; tdir = td.normalized; tpos = target.transform.position; FaceTarget(tdir); }
             Color ec = GD.ElemColors[Mathf.Clamp(def.elem, 0, 4)];
@@ -736,10 +748,12 @@ namespace GuixuMo
                 }
                 e.attackCd -= dt; e.specialCd -= dt; if (e.stun > 0f) e.stun -= dt; if (e.burnTime > 0f) { e.burnTime -= dt; if (e.burnTime <= 0f && e != null && !e.dead) e.TakeDamage(stats.atk * 0.25f, false, 3, e.transform.position); }
                 e.wobble += dt;
+                if(e.stun>0) { e.telegraph=-1; e.meleePending=false; continue; }
                 if (e.telegraph >= 0f)
                 {
                     e.telegraph -= dt;
-                    if (e.telegraph <= 0f) { e.telegraph = -1f; ExecuteEnemyTelegraph(e); if (e == null || e.dead) continue; }
+                    if (e.telegraph <= 0f) { e.telegraph = -1f; ExecuteEnemyTelegraph(e); }
+                    continue;
                 }
                 if (e.stun > 0f || dead) continue;
                 // 首领盾
@@ -758,11 +772,11 @@ namespace GuixuMo
                 {
                     // 自爆花：靠近并引爆
                     if (dist > 2.2f) ep += d.normalized * e.speed * dt;
-                    else if (e.attackCd <= 0f) { e.telegraph = 0.7f; e.attackCd = 1f; Fx.Ring(ep, new Color(0.9f, 0.36f, 0.28f), 3.2f, 0.7f); }
+                    else if (e.attackCd <= 0f) { e.warningAt=ep; e.meleePending=false; e.telegraph = 0.7f; e.attackCd = 1f; Fx.Ring(ep, new Color(0.9f, 0.36f, 0.28f), 3.4f, 0.7f); }
                 }
                 else if (e.kind == 1 && dist < 13f && dist > 5.5f)
                 {
-                    if (e.attackCd <= 0f && e.telegraph < 0f) { e.telegraph = 0.5f; e.attackCd = 2.4f; e.specialCd = dist; }
+                    if (e.attackCd <= 0f && e.telegraph < 0f) { e.meleePending=false; e.telegraph = 0.5f; e.attackCd = 2.4f; e.specialCd = dist; }
                 }
                 else
                 {
@@ -771,14 +785,15 @@ namespace GuixuMo
                     else if (e.attackCd <= 0f && !e.isPlayerMirror)
                     {
                         e.attackCd = e.boss ? 1.7f : (e.elite ? 1.5f : 2.0f);
-                        float damage = e.atk;
-                        DamagePlayer(damage, ep);
-                        Fx.Slash(ep, d, new Color(0.7f, 0.35f, 0.30f), 2.2f, 0.5f);
+                        e.meleePending=true;
+                        e.telegraph=e.boss ? .52f:.32f;
+                        e.warningAt=ep;
+                        Fx.Ring(ep,new Color(.83f,.35f,.21f),e.boss?4.1f:2.5f,e.telegraph);
                     }
                     else if (e.boss && e.specialCd <= 0f && e.kind != 3)
                     {
-                        e.specialCd = 5.5f; e.telegraph = 0.85f;
-                        Fx.Ring(ep, new Color(0.8f, 0.34f, 0.28f), 6.5f, 0.85f);
+                        e.specialCd = 5.5f; e.warningAt=ep; e.meleePending=false; e.telegraph = 0.85f;
+                        Fx.Ring(ep, new Color(0.8f, 0.34f, 0.28f), 7.5f, 0.85f);
                     }
                 }
                 // 场景边界 & 贴地
@@ -793,7 +808,16 @@ namespace GuixuMo
         void ExecuteEnemyTelegraph(Enemy e)
         {
             if (e == null) return;
-            var pp = player.transform.position; var ep = e.transform.position;
+            var pp = player.transform.position; var ep = e.warningAt;
+            if(e.meleePending)
+            {
+                e.meleePending=false;
+                float r=e.boss?4.1f:2.5f;
+                if(Vector3.Distance(pp,ep)<=r) DamagePlayer(e.atk,ep);
+                Fx.Slash(ep,pp-ep,new Color(.7f,.35f,.3f),r,.5f);
+                return;
+            }
+            if(e.kind==1) ep=e.transform.position;
             if (e.kind == 2)
             {
                 if (Vector3.Distance(pp, ep) < 3.4f) DamagePlayer(e.atk, ep);
@@ -856,13 +880,24 @@ namespace GuixuMo
             if (inSecret) { secretRunning = false; }
         }
 
+        void ReturnToSteps()
+        {
+            lockTarget=null;
+            player.gliding=false;
+            player.air=player.jump=player.stride=player.attackAnim=player.castAnim=0;
+            player.glideStamina=4.5f;
+            player.transform.position=World.Spawn;
+            player.transform.rotation=Quaternion.identity;
+            if(cam) cam.Snap();
+        }
+
         public void RespawnAtHome(bool usePill = false)
         {
             if (!usePill)
             {
                 if (inSecret) ExitSecret(false);
                 dead = false; panel = ""; hp = maxHp; mp = maxMp;
-                player.transform.position = World.Spawn;
+                ReturnToSteps();
                 shield = 0f; invulUntil = 2f;
                 Toast("归墟碑重塑道身");
             }
@@ -1055,7 +1090,7 @@ namespace GuixuMo
         void UpdateSpawning(float dt)
         {
             if (inSecret || AtHome) return;
-            int cap = Data.qualityTier == 0 ? 9 : (Data.qualityTier == 1 ? 14 : 18);
+            int cap = 18;
             if (inSecret) return;
             int alive = 0; for (int i = 0; i < enemies.Count; i++) if (enemies[i] != null && !enemies[i].dead && !enemies[i].isWorldBoss) alive++;
             spawnTimer -= dt;
@@ -1631,9 +1666,10 @@ namespace GuixuMo
             if (Data != null) SaveSystem.Save(Data);
         }
 
+        public bool nextRobe;
         public void NewGame(int mainRoot, int subRoot1, int subRoot2, int subCount)
         {
-            var d = new SaveData { qualityTier = Data.qualityTier };
+            var d = new SaveData { qualityTier = Data.qualityTier, hqConfigured=true, alternateRobe=nextRobe };
             d.hasSave = true;
             // 灵根随机生成：祈愿主灵根 + 随机纯度、副灵根数量/元素/纯度
             SpiritRoots.Roll(d, mainRoot);
@@ -1644,7 +1680,17 @@ namespace GuixuMo
             d.nextUid = 1;
             d.pills[0 * 4 + 0] = 2;
             d.pills[1 * 4 + 0] = 1;
+            bool swap=(player.body.Find("Moon")!=null)!=d.alternateRobe;
             Data = d;
+            if(swap)
+            {
+                var old=player.body;
+                old.gameObject.SetActive(false);
+                Destroy(old.gameObject);
+                player.body=new GameObject("Body").transform;
+                player.body.SetParent(player.transform,false);
+                InkMesh.Player(player.body);
+            }
             Data.mainRoot = mainRoot;
             var starter = Items.Generate(Data, 1, 0, 1, 3, -1);
             starter.name = "青冥剑"; starter.realmReq = 0;
@@ -1666,7 +1712,7 @@ namespace GuixuMo
             if (secretRoot != null) { Destroy(secretRoot.gameObject); secretRoot = null; }
             for (int i = 0; i < skillCd.Length; i++) skillCd[i] = 0f;
             artifactCd = 0f; shield = 0f; attackCd = 0f;
-            player.transform.position = World.Spawn;
+            ReturnToSteps();
             currentRegion = 0;
             World.RebuildMarkers(Data);
             ApplyStats(true);
@@ -1679,7 +1725,7 @@ namespace GuixuMo
             dead = false; inSecret = false; secretRunning = false;
             ApplyStats(true);
             State = GameState.Playing;
-            player.transform.position = World.Spawn;
+            ReturnToSteps();
             currentRegion = 0;
             World.RebuildMarkers(Data);
             Toast("归墟重开 · " + GD.RealmName(Data.stage));
@@ -1699,7 +1745,7 @@ namespace GuixuMo
         {
             Data.qualityTier = Mathf.Clamp(tier, 0, 2);
             if (look != null) look.SetTier(Data.qualityTier);
-            Toast("画质：" + (Data.qualityTier == 0 ? "省电 30帧" : Data.qualityTier == 1 ? "均衡 60帧" : "精细 60帧"));
+            Toast("画质：" + (Data.qualityTier == 0 ? "高清 30帧" : Data.qualityTier == 1 ? "高清 45帧" : "高清 60帧"));
             SaveAll();
         }
 
@@ -1782,6 +1828,14 @@ namespace GuixuMo
         public float distance = 17.5f;
         public float impact;
         Vector3 _vel;
+        public void Snap()
+        {
+            if(!target) return;
+            _vel=Vector3.zero;
+            yaw=0; pitch=55;
+            transform.rotation=Quaternion.Euler(pitch,yaw,0);
+            transform.position=target.position+Vector3.up*1.6f-transform.forward*distance;
+        }
 
         void LateUpdate()
         {

@@ -63,7 +63,8 @@ namespace GuixuMo
         public int bonusLuck = 0;
         public float[] bonusElem = new float[5];
         public int attrTakenRealm = 0;
-        public int qualityTier = 1;
+        public int qualityTier = 2;
+        public bool alternateRobe, hqConfigured;
         public long luckBuffUntil = 0;
         public long buffAtkUntil = 0, buffDefUntil = 0, buffCritUntil = 0, buffDodgeUntil = 0;
         public ItemData[] equipment = new ItemData[6];
