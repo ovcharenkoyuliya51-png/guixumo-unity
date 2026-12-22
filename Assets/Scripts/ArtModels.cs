@@ -307,7 +307,7 @@ namespace GuixuMo
             var pale = M("beastPale", Color.Lerp(c, new Color(0.86f, 0.84f, 0.78f), 0.35f));
             var eye = M("beastEye", new Color(0.82f, 0.38f, 0.28f), 1.2f);
             float s = scale;
-            var torso = MeshObj(root, "Torso", MakeEllipsoid(1.35f, 0.58f, 0.62f, 10, 7), bodyMat, new Vector3(0, 1.15f * s, 0), Quaternion.identity, new Vector3(s, s, s));
+            var torso = MeshObj(root, "Torso", MakeEllipsoid(.63f, .58f, 1.23f, 18, 10), bodyMat, new Vector3(0, 1.15f * s, 0), Quaternion.identity, new Vector3(s, s, s));
             InkGen.Prim(PrimitiveType.Sphere, root, new Vector3(0, 1.42f * s, 0.0f), new Vector3(0.80f * s, 0.42f * s, 0.90f * s), pale, "BackMane");
             // 颈 + 头 + 吻部
             var neck = InkGen.Prim(PrimitiveType.Cylinder, root, new Vector3(0, 1.45f * s, 0.78f * s), new Vector3(0.40f * s, 0.45f * s, 0.40f * s), bodyMat, "Neck");
@@ -320,13 +320,14 @@ namespace GuixuMo
                 float sx = i == 0 ? -0.22f : 0.22f;
                 InkGen.Prim(PrimitiveType.Sphere, root, new Vector3(sx * s, 1.92f * s, 1.42f * s), new Vector3(0.075f * s, 0.07f * s, 0.05f * s), eye, "Eye");
                 // 耳
-                var ear = InkGen.Prim(PrimitiveType.Cylinder, root, new Vector3(sx * 1.15f * s, 2.10f * s, 1.12f * s), new Vector3(0.12f * s, 0.26f * s, 0.12f * s), dark, "Ear");
-                ear.transform.localRotation = Quaternion.Euler(-12f, 0, sx * 28f);
-                if (horned)
-                {
-                    var horn = InkGen.Prim(PrimitiveType.Cylinder, root, new Vector3(sx * 0.55f * s, 2.18f * s, 1.20f * s), new Vector3(0.08f * s, 0.34f * s, 0.08f * s), pale, "Horn");
-                    horn.transform.localRotation = Quaternion.Euler(-24f, 0, sx * 24f);
-                }
+                MeshObj(root,"Ear",ArtModels.MakeConeMesh(.128f,.49f,9,4,.035f),dark,
+                    new Vector3(sx*s,1.91f*s,1.18f*s),Quaternion.Euler(-21,0,-68*sx),Vector3.one*s);
+                if(horned)
+                    MeshObj(root,"Horn",ArtModels.MakeConeMesh(.082f,.69f,10,6,.12f),pale,
+                        new Vector3(sx*.56f*s,1.95f*s,1.24f*s),Quaternion.Euler(-35,0,-46*sx),Vector3.one*s);
+                for(int j=0;j<4;j++)
+                    MeshObj(root,"Mane",ArtModels.MakeConeMesh(.165f,.54f,7,3,.07f),j%2==0?pale:dark,
+                        new Vector3(sx*1.15f*s,(1.75f-j*.074f)*s,(1.09f-j*.146f)*s),Quaternion.Euler(-62,0,-sx*47),Vector3.one*s);
             }
             // 四足（前后各两条，带爪）
             for (int i = 0; i < 4; i++)
@@ -393,8 +394,8 @@ namespace GuixuMo
             var dark = M("puppetDark", new Color(0.18f, 0.22f, 0.22f));
             var paper = M("puppetPaper", new Color(0.88f, 0.84f, 0.72f));
             var glow = M("puppetGlow", new Color(0.88f, 0.40f, 0.28f), 1.6f);
-            InkGen.Prim(PrimitiveType.Cube, root, new Vector3(0, 1.25f, 0), new Vector3(0.95f, 1.55f, 0.62f), bodyMat, "Torso");
-            InkGen.Prim(PrimitiveType.Cube, root, new Vector3(0, 2.20f, 0), new Vector3(0.82f, 0.7f, 0.72f), dark, "Head");
+            InkGen.Prim(PrimitiveType.Capsule, root, new Vector3(0, 1.25f, 0), new Vector3(.99f,.87f,.72f), bodyMat, "Torso");
+            InkGen.Prim(PrimitiveType.Sphere, root, new Vector3(0, 2.20f, 0), new Vector3(0.82f, 0.7f, 0.72f), dark, "Head");
             InkGen.Prim(PrimitiveType.Sphere, root, new Vector3(0, 2.22f, 0.36f), new Vector3(0.30f, 0.30f, 0.16f), glow, "Eye");
             for (int i = 0; i < 2; i++)
             {

@@ -53,9 +53,9 @@ namespace GuixuMo
         {
             string k = key + "_" + color.r.ToString("0.00") + "_" + color.g.ToString("0.00") + "_" + color.b.ToString("0.00") + "_" + emission.ToString("0.00") + "_" + transparent;
             if (Cache.TryGetValue(k, out var m)) return m;
-            var sh = Shader.Find("Standard");
+            var sh = transparent || color.a<.999f ? Shader.Find("Standard") : InkMesh.Surface;
             m = new Material(sh);
-            m.color = color;
+            m.color = color; if(!transparent && color.a>=.999f) m.mainTexture=PaperTex();
             m.SetFloat("_Glossiness", 0.12f);
             if (emission > 0f) { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", color * emission); }
             if (transparent || color.a < 0.999f)
@@ -73,7 +73,7 @@ namespace GuixuMo
         {
             string k = key + tint.r.ToString("0.00") + tint.g.ToString("0.00") + tint.b.ToString("0.00");
             if (Cache.TryGetValue(k, out var m)) return m;
-            m = new Material(Shader.Find("Standard"));
+            m = new Material(InkMesh.Surface); m.SetFloat("_Ground",1);
             m.mainTexture = tex; m.mainTextureScale = tiling; m.color = tint;
             m.SetFloat("_Glossiness", 0.05f);
             Cache[k] = m; return m;
@@ -131,7 +131,7 @@ namespace GuixuMo
         {
             var g = new GameObject("FloatText");
             g.transform.position = pos;
-            var tm = WorldText.Make(g, msg, color, 0.18f * size, 46);
+            var tm = WorldText.Make(g, msg, color, 0.103f * size, 40);
             g.AddComponent<LookAtCam>();
             var f = g.AddComponent<FloatText>(); f.text = tm;
         }

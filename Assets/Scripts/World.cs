@@ -36,8 +36,32 @@ namespace GuixuMo
             return new Vector3(c.x + Mathf.Cos(angleRad) * radius, 0f, c.y + Mathf.Sin(angleRad) * radius);
         }
 
+        public const float Sanctuary = 38f;
+        public static Vector3 Spawn => new Vector3(0, GroundY(new Vector3(0,0,-11.4f)), -11.4f);
+        public static bool Safe(Vector3 p) => p.x*p.x+p.z*p.z <= Sanctuary*Sanctuary;
+        public static Vector3 Outside(Vector3 p, float margin=3f)
+        {
+            Vector3 flat = new Vector3(p.x,0,p.z);
+            if (flat.magnitude >= Sanctuary+margin) return p;
+            return (flat.sqrMagnitude < .001f ? Vector3.back : flat.normalized)*(Sanctuary+margin);
+        }
+
+        public const int StepCount=5;
+        public static Bounds NorthStep(int i)
+        {
+            float top=.455f-.055f*i;
+            return new Bounds(new Vector3(0,top-.09f,5.05f+i),
+                new Vector3(3.2f-.22f*i,.18f,1f));
+        }
+
         public static float GroundY(Vector3 p)
         {
+            if(p.z>=4.55f && p.z<=9.55f && Mathf.Abs(p.x)<=1.6f)
+            {
+                int i=Mathf.Clamp(Mathf.FloorToInt(p.z-4.55f),0,StepCount-1);
+                var step=NorthStep(i);
+                if(Mathf.Abs(p.x)<=step.extents.x) return step.max.y;
+            }
             float radius = new Vector2(p.x,p.z).magnitude;
             if (radius <= 4.55f) return .48f;
             if (radius <= 6.5f) return .36f;
@@ -54,7 +78,7 @@ namespace GuixuMo
             ExploreRoot.SetParent(parent, false);
             BuildGround(look);
             BuildHome(look);
-            InkMesh.Place(ExploreRoot, "PineCourt");
+            InkMesh.Court(look.tier);
             for (int r = 0; r < 6; r++) BuildRegion(r, look);
             BuildSky();
             var sun = new GameObject("Diffuse sky").AddComponent<Light>();
@@ -142,7 +166,7 @@ namespace GuixuMo
             var roof = InkGen.Mat("homeRoof", new Color(0.23f, 0.30f, 0.31f));
             var wall = InkGen.Mat("homeWall", new Color(0.85f, 0.83f, 0.77f));
             var lamp = InkGen.Mat("lamp", new Color(0.92f, 0.74f, 0.48f), 2.2f);
-            var rune = InkGen.Mat("rune", new Color(0.70f, 0.30f, 0.25f), 0.8f);
+            
             // 洞府圆台：三层同心石台 + 八方位刻线
             InkGen.Prim(PrimitiveType.Cylinder, home, new Vector3(0, 0.08f, 0), new Vector3(18f, 0.08f, 18f), stone, "TerraceBase");
             InkGen.Prim(PrimitiveType.Cylinder, home, new Vector3(0, 0.22f, 0), new Vector3(13f, 0.12f, 13f), stone, "TerraceMid");
@@ -155,10 +179,10 @@ namespace GuixuMo
             }
             // 归墟碑：碑座、碑身、碑冠、朱砂碑文、两侧石灯
             InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 0.72f, -2.2f), new Vector3(3.4f, 0.7f, 1.9f), stone, "SteleBase");
-            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 3.55f, -2.2f), new Vector3(2.4f, 5.7f, 1.1f), dark, "SteleBody");
-            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 6.65f, -2.2f), new Vector3(3.1f, 0.55f, 1.7f), dark, "SteleCap");
-            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0.42f, 3.6f, -2.79f), new Vector3(0.55f, 3.6f, 0.04f), rune, "SteleCarvingA");
-            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(-0.42f, 3.1f, -2.79f), new Vector3(0.42f, 2.4f, 0.04f), rune, "SteleCarvingB");
+            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 2.4f, -2.2f), new Vector3(1.86f, 3.1f, 1.05f), dark, "SteleBody");
+            InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 4.05f, -2.2f), new Vector3(2.19f, 0.24f, 1.32f), dark, "SteleCap");
+            var inscription=new GameObject("碑文"); inscription.transform.SetParent(home,false); inscription.transform.localPosition=new Vector3(0,2.55f,-2.74f);
+            WorldText.Make(inscription,"归\n墟",new Color(.79f,.65f,.42f),.119f,48);
             for (int i = 0; i < 2; i++)
             {
                 float sx = i == 0 ? -2.4f : 2.4f;
@@ -170,8 +194,11 @@ namespace GuixuMo
             ArtModels.Pavilion(home, new Vector3(-21f, 0.2f, 12f), 26f, 9f, 7f, 5f, new Color(0.26f, 0.33f, 0.33f), new Color(0.84f, 0.82f, 0.76f));
             ArtModels.Pavilion(home, new Vector3(21f, 0.2f, 12f), -26f, 9f, 7f, 5f, new Color(0.26f, 0.33f, 0.33f), new Color(0.84f, 0.82f, 0.76f));
             // 松树与石阶：石阶自洞府台地延伸到主殿
-            for (int i = 0; i < 5; i++)
-                InkGen.Prim(PrimitiveType.Cube, home, new Vector3(0, 0.12f + i * 0.05f, 2.5f + i * 1.4f), new Vector3(3.2f - i * 0.25f, 0.20f, 1.5f), stone, "PathStep");
+            for(int i=0;i<StepCount;i++)
+            {
+                var step=NorthStep(i);
+                InkGen.Prim(PrimitiveType.Cube,home,step.center,step.size,stone,"PathStep");
+            }
             for (int i = 0; i < 5; i++)
             {
                 float sx = (i % 2 == 0 ? -1 : 1) * (8f + (i / 2) * 1.8f);
@@ -493,6 +520,8 @@ namespace GuixuMo
         public void SetTier(int t)
         {
             tier = Mathf.Clamp(t, 0, 2);
+            InkMesh.Court(tier);
+            InkFxPool.SetTier(tier);
             QualitySettings.shadows = tier == 2 ? ShadowQuality.All : ShadowQuality.Disable;
             QualitySettings.antiAliasing = tier == 2 ? 2 : 0;
             QualitySettings.pixelLightCount = tier == 2 ? 2 : 1;

@@ -276,7 +276,7 @@ namespace GuixuMo
         {
             if (inSecret) ExitSecret(false);
             panel = ""; subTab = "";
-            player.transform.position = new Vector3(0, 0.2f, 6f);
+            player.transform.position = World.Spawn;
             Toast("返回洞府");
         }
 

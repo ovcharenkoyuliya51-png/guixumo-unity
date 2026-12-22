@@ -123,7 +123,7 @@ namespace GuixuMo
 
         void LoadSettingsQuality()
         {
-            if (!Data.hasSave || Data.qualityTier <= 0)
+            if (!Data.hasSave)
             {
                 int t = 1;
                 if (SystemInfo.systemMemorySize > 0 && SystemInfo.systemMemorySize < 3800) t = 0;
@@ -138,6 +138,7 @@ namespace GuixuMo
             var camGo = Camera.main != null ? Camera.main.gameObject : new GameObject("Main Camera");
             if (camGo.GetComponent<Camera>() == null) camGo.AddComponent<Camera>();
             var camera = camGo.GetComponent<Camera>();
+            if (!FindObjectOfType<AudioListener>()) camGo.AddComponent<AudioListener>();
             camera.fieldOfView = 46f;
             camera.nearClipPlane = 0.25f;
             camera.farClipPlane = 1200f;
@@ -168,13 +169,14 @@ namespace GuixuMo
         {
             var g = new GameObject("Player");
             g.transform.SetParent(playerRoot, false);
-            g.transform.position = new Vector3(0, 0, -9f);
+            g.transform.position = World.Spawn;
             var body = new GameObject("Body").transform;
             body.SetParent(g.transform, false);
             // v3：精细水墨修士（收腰道袍、交领、宽袖、发髻、飘带、负剑），全身部件独立建模
-            InkMesh.Place(body, "QingHe");
+            InkMesh.Player(body);
             player = g.AddComponent<PlayerController>();
             player.body = body;
+            SoftInk.Foot(g.transform,1.84f);
             player.speed = 7.6f;
             player.dashCharges = 2;
             player.camYaw = 0f;
@@ -268,6 +270,7 @@ namespace GuixuMo
             player.invulnerable = Mathf.Max(player.invulnerable, invulUntil > 0 ? 0.1f : 0f);
             invulUntil = Mathf.Max(0f, invulUntil - Time.deltaTime);
             if (shield > 0f) { if (Time.time > shieldUntil) shield = 0f; }
+            if (AtHome) burnTimer = 0f;
             if (burnTimer > 0f) { burnTimer -= Time.deltaTime; DamagePlayer(maxHp * 0.012f * Time.deltaTime, Vector3.zero, true); }
             // 回灵
             float mpReg = stats.mpRegen * (1f + Data.stage * 0.02f) * (stats.legendArtifact ? 1f : 1f);
@@ -374,13 +377,22 @@ namespace GuixuMo
         public void PlayerAttack()
         {
             if (State != GameState.Playing || dead || inSecret && !secretRunning) return;
-            if (attackCd > 0f && attackCd > 0.15f) { bufferedAttackAt = Time.time; return; }
+            if (attackCd > 0f) { bufferedAttackAt = Time.time; return; }
             float interval = Mathf.Max(0.30f, 0.42f - Mathf.Min(0.12f, stats.cdr * 0.002f));
+            if (comboResetTimer <= 0) comboIndex = 0;
             attackCd = interval; attackAnim = interval; comboIndex = (comboIndex % 3) + 1; comboResetTimer = 1.2f;
-            player.attackAnim = 0.25f;
+            player.attackAnim = .30f;
             var target = NearestEnemy(player.transform.position, 8.5f);
             Vector3 fwd = player.transform.forward;
             if (target != null) { Vector3 td = target.transform.position - player.transform.position; td.y = 0f; if (td.sqrMagnitude > 0.01f) fwd = td.normalized; FaceTarget(fwd); }
+            StartCoroutine(Swing(fwd, comboIndex, player.transform.position, inSecret));
+        }
+
+        IEnumerator Swing(Vector3 fwd, int comboIndex, Vector3 origin, bool secret)
+        {
+            yield return new WaitForSeconds(.125f);
+            if (dead || State != GameState.Playing || secret != inSecret || Vector3.Distance(origin,player.transform.position)>4f) yield break;
+            Sfx.Play("blade");
             float mul = comboIndex == 3 ? 1.55f : (comboIndex == 2 ? 1.15f : 1.0f);
             float radius = comboIndex == 3 ? 3.3f : 2.6f;
             Vector3 center = player.transform.position + Vector3.up * 1.1f + fwd * 1.9f;
@@ -407,6 +419,7 @@ namespace GuixuMo
                     {
                         Vector3 kb = e.transform.position - player.transform.position; kb.y = 0;
                         e.transform.position += kb.normalized * 0.5f;
+                        if (!inSecret) e.transform.position = World.Outside(e.transform.position);
                     }
                 }
             }
@@ -446,7 +459,7 @@ namespace GuixuMo
             if (dead || State != GameState.Playing) return;
             if (slot < 0 || slot >= 3) return;
             int sid = Data.activeSlots[slot];
-            if (sid < 0 || !GD.SkillUnlocked(sid, Data.stage)) return;
+            if (sid < 0 || sid >= GD.Actives.Length || !GD.SkillUnlocked(sid, Data.stage)) return;
             if (skillCd[sid] > 0f) return;
             var def = GD.Actives[sid];
             float cost = def.mp * (Data.mainRoot == def.elem ? 1f : 1.2f);
@@ -461,6 +474,7 @@ namespace GuixuMo
             Vector3 tdir = player.transform.forward; Vector3 tpos = player.transform.position + tdir * 5f;
             if (target != null) { Vector3 td = target.transform.position - player.transform.position; td.y = 0f; tdir = td.normalized; tpos = target.transform.position; FaceTarget(tdir); }
             Color ec = GD.ElemColors[Mathf.Clamp(def.elem, 0, 4)];
+            InkStroke.Skill(sid,player.transform,tdir,tpos,ec);
             switch (sid)
             {
                 case 0:
@@ -478,7 +492,7 @@ namespace GuixuMo
                         if (Vector3.Distance(e.transform.position, tpos) < 5.2f)
                         {
                             DealPlayerDamage(e, stats.atk * 0.9f * skillMult, def.elem, true);
-                            e.specialCd = Mathf.Max(e.specialCd, 1.5f); e.telegraph = 0f;
+                            e.specialCd = Mathf.Max(e.specialCd, 1.5f); e.telegraph = -1f;
                             StartCoroutine(SlowEnemy(e, 4f, 0.5f));
                         }
                     }
@@ -713,12 +727,19 @@ namespace GuixuMo
                 if (e.dead) { enemies.RemoveAt(i); continue; }
                 float distP = Vector3.Distance(e.transform.position, player.transform.position);
                 if (!inSecret && distP > 110f && !e.isWorldBoss) { Destroy(e.gameObject); enemies.RemoveAt(i); continue; }
+                if (AtHome)
+                {
+                    e.telegraph = -1f;
+                    if (!e.boss) { enemies.RemoveAt(i); Destroy(e.gameObject); }
+                    else if (e.isWorldBoss) e.transform.position = World.BossPos(e.region);
+                    continue;
+                }
                 e.attackCd -= dt; e.specialCd -= dt; if (e.stun > 0f) e.stun -= dt; if (e.burnTime > 0f) { e.burnTime -= dt; if (e.burnTime <= 0f && e != null && !e.dead) e.TakeDamage(stats.atk * 0.25f, false, 3, e.transform.position); }
                 e.wobble += dt;
                 if (e.telegraph >= 0f)
                 {
                     e.telegraph -= dt;
-                    if (e.telegraph <= 0f) { ExecuteEnemyTelegraph(e); if (e == null || e.dead) continue; }
+                    if (e.telegraph <= 0f) { e.telegraph = -1f; ExecuteEnemyTelegraph(e); if (e == null || e.dead) continue; }
                 }
                 if (e.stun > 0f || dead) continue;
                 // 首领盾
@@ -737,7 +758,7 @@ namespace GuixuMo
                 {
                     // 自爆花：靠近并引爆
                     if (dist > 2.2f) ep += d.normalized * e.speed * dt;
-                    else if (e.attackCd <= 0f) { e.telegraph = 0.7f; Fx.Ring(ep, new Color(0.9f, 0.36f, 0.28f), 3.2f, 0.7f); }
+                    else if (e.attackCd <= 0f) { e.telegraph = 0.7f; e.attackCd = 1f; Fx.Ring(ep, new Color(0.9f, 0.36f, 0.28f), 3.2f, 0.7f); }
                 }
                 else if (e.kind == 1 && dist < 13f && dist > 5.5f)
                 {
@@ -762,7 +783,8 @@ namespace GuixuMo
                 }
                 // 场景边界 & 贴地
                 float lim = 610f;
-                ep.x = Mathf.Clamp(ep.x, -lim, lim); ep.z = Mathf.Clamp(ep.z, -lim, lim);
+                if(!inSecret) { ep.x = Mathf.Clamp(ep.x, -lim, lim); ep.z = Mathf.Clamp(ep.z, -lim, lim); }
+                if (!inSecret) ep = World.Outside(ep);
                 ep.y = World.GroundY(ep);
                 e.transform.position = ep;
             }
@@ -807,13 +829,17 @@ namespace GuixuMo
             vis.GetComponent<Renderer>().sharedMaterial = InkGen.Mat("proj" + c.r.ToString("0.00") + c.g.ToString("0.00") + c.b.ToString("0.00"), c, 1.2f);
         }
 
+        public bool AtHome => !inSecret && player != null && World.Safe(player.transform.position);
+
         public void DamagePlayer(float dmg, Vector3 fromPos, bool ignoreInvul = false)
         {
             if (dead || State != GameState.Playing) return;
+            if (AtHome) return;
             if (!ignoreInvul && (invulUntil > 0f || player.invulnerable > 0f)) return;
             dmg *= 1f - Mathf.Clamp(stats.def * 0.002f, 0f, 0.60f);
             if (shield > 0f) { float abs = Mathf.Min(shield, dmg); shield -= abs; dmg -= abs; }
             if (dmg <= 0f) return;
+            player.recoil=.18f;
             hp -= dmg; float ratio = hp / maxHp;
             regenTimer = 0f;
             invulUntil = 0.15f;
@@ -836,7 +862,7 @@ namespace GuixuMo
             {
                 if (inSecret) ExitSecret(false);
                 dead = false; panel = ""; hp = maxHp; mp = maxMp;
-                player.transform.position = new Vector3(0, 0, -9f);
+                player.transform.position = World.Spawn;
                 shield = 0f; invulUntil = 2f;
                 Toast("归墟碑重塑道身");
             }
@@ -1028,7 +1054,7 @@ namespace GuixuMo
 
         void UpdateSpawning(float dt)
         {
-            if (inSecret) return;
+            if (inSecret || AtHome) return;
             int cap = Data.qualityTier == 0 ? 9 : (Data.qualityTier == 1 ? 14 : 18);
             if (inSecret) return;
             int alive = 0; for (int i = 0; i < enemies.Count; i++) if (enemies[i] != null && !enemies[i].dead && !enemies[i].isWorldBoss) alive++;
@@ -1081,6 +1107,7 @@ namespace GuixuMo
 
         public Enemy SpawnEnemy(int kind, Vector3 pos, int region, bool elite, bool boss, int forcedElement = -1, float hpScale = 1f, float atkScale = 1f)
         {
+            if (!inSecret) pos = World.Outside(pos, 6f);
             var g = new GameObject("Enemy");
             g.transform.SetParent(inSecret && secretRoot != null ? secretRoot : enemyRoot, false);
             g.transform.position = pos;
@@ -1105,6 +1132,7 @@ namespace GuixuMo
             if (elite && e.eliteAffix == 1) e.shieldHp = e.maxHp * 0.35f;
             if (boss) e.shieldHp = e.maxHp * 0.2f;
             e.InitVisual();
+            SoftInk.Foot(g.transform,boss?4.6f:2.65f);
             InkGen.StripColliders(g);
             if (elite || boss)
             {
@@ -1453,7 +1481,7 @@ namespace GuixuMo
         // ===================== 动态事件与首领 =====================
         void UpdateEvents(float dt)
         {
-            if (inSecret) return;
+            if (inSecret || AtHome) return;
             eventTimer -= dt;
             if (eventTimer <= 0f)
             {
@@ -1470,6 +1498,7 @@ namespace GuixuMo
             if (roll < 0.35f)
             {
                 // 妖潮
+                p = World.Outside(p, 10f);
                 for (int i = 0; i < 5; i++)
                 {
                     Vector3 q = p + Random.insideUnitSphere * 4f; q.y = 0;
@@ -1526,6 +1555,8 @@ namespace GuixuMo
             if (GD.PillCount(Data, needPill) < 1) { Toast("缺少" + GD.PillNames[needPill] + "，可在丹房炼制"); return; }
             panel = "";
             trialActive = true;
+            if (!inSecret && player.transform.position.magnitude < World.Sanctuary+15f)
+                player.transform.position = World.Outside(player.transform.position, 18f);
             Vector3 p = player.transform.position + Quaternion.Euler(0, Random.Range(0, 360f), 0) * Vector3.forward * 8f;
             p.y = World.GroundY(p);
             var e = SpawnEnemy(5, p, currentRegion, false, true, Data.mainRoot, 1.15f, 1.25f);
@@ -1602,7 +1633,7 @@ namespace GuixuMo
 
         public void NewGame(int mainRoot, int subRoot1, int subRoot2, int subCount)
         {
-            var d = new SaveData();
+            var d = new SaveData { qualityTier = Data.qualityTier };
             d.hasSave = true;
             // 灵根随机生成：祈愿主灵根 + 随机纯度、副灵根数量/元素/纯度
             SpiritRoots.Roll(d, mainRoot);
@@ -1635,7 +1666,7 @@ namespace GuixuMo
             if (secretRoot != null) { Destroy(secretRoot.gameObject); secretRoot = null; }
             for (int i = 0; i < skillCd.Length; i++) skillCd[i] = 0f;
             artifactCd = 0f; shield = 0f; attackCd = 0f;
-            player.transform.position = new Vector3(0, 0, -9f);
+            player.transform.position = World.Spawn;
             currentRegion = 0;
             World.RebuildMarkers(Data);
             ApplyStats(true);
@@ -1648,7 +1679,7 @@ namespace GuixuMo
             dead = false; inSecret = false; secretRunning = false;
             ApplyStats(true);
             State = GameState.Playing;
-            player.transform.position = new Vector3(0, 0, -9f);
+            player.transform.position = World.Spawn;
             currentRegion = 0;
             World.RebuildMarkers(Data);
             Toast("归墟重开 · " + GD.RealmName(Data.stage));
@@ -1749,6 +1780,7 @@ namespace GuixuMo
         public Transform target;
         public float yaw = 0f, pitch = 46f;
         public float distance = 17.5f;
+        public float impact;
         Vector3 _vel;
 
         void LateUpdate()
@@ -1765,7 +1797,8 @@ namespace GuixuMo
             Vector3 want = focus - rot * Vector3.forward * distance;
             if (want.y < 1.5f) want.y = 1.5f;
             transform.position = Vector3.SmoothDamp(transform.position, want, ref _vel, 0.10f);
-            transform.rotation = rot;
+            impact=Mathf.Max(0,impact-Time.deltaTime);
+            transform.rotation = rot*Quaternion.Euler(impact*4*Mathf.Sin(Time.time*107),0,0);
         }
     }
 
@@ -1778,12 +1811,11 @@ namespace GuixuMo
             var g = new GameObject("Label");
             g.transform.SetParent(transform, false);
             g.transform.localPosition = new Vector3(0, 3.8f, 0);
-            _tm = WorldText.Make(g, title, new Color(0.94f, 0.88f, 0.78f), 0.16f, 42);
+            _tm = WorldText.Make(g, title, new Color(0.94f, 0.88f, 0.78f), 0.088f, 36);
         }
         void LateUpdate()
         {
             if (Camera.main == null) return;
-            transform.rotation = Quaternion.Euler(0, Camera.main.transform.eulerAngles.y, 0);
             if (_tm != null) _tm.transform.rotation = Camera.main.transform.rotation;
         }
     }

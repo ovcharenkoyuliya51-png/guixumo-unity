@@ -59,6 +59,7 @@ namespace GuixuMo
         {
             switch (id)
             {
+                case "blade": return Clip("blade",22050,.23f,(t,x)=>Mathf.Sin(x*(1050f-400f*t)*6.283f)*Env(t)*.19f,true);
                 case "dash": return Clip("dash", 22050, 0.28f, (t, ts) => Mathf.Sin(ts * 880f * (1f - t * 0.6f) * 6.283f) * 0.35f * Env(t) + Mathf.Sin(ts * 180f * 6.283f) * 0.25f * Env(t), true);
                 case "cast": return Clip("cast", 22050, 0.34f, (t, ts) => Mathf.Sin(ts * 520f * 6.283f) * 0.28f * Env(t) + Mathf.Sin(ts * 780f * 6.283f) * 0.18f * Env(t), true);
                 case "pickup": return Clip("pickup", 22050, 0.18f, (t, ts) => Mathf.Sin(ts * (660f + 880f * (1f - t)) * 6.283f) * 0.30f * Env(t), false);
@@ -82,13 +83,17 @@ namespace GuixuMo
 
         void Awake() { I = this; }
 
+        public static void SetTier(int qualityTier)
+        {
+            if(I) I._maxParticles=qualityTier==0?45:(qualityTier==1?90:140);
+        }
         public static void Init(int qualityTier)
         {
             if (I != null) return;
             var g = new GameObject("InkFxPool");
             DontDestroyOnLoad(g);
             I = g.AddComponent<InkFxPool>();
-            I._maxParticles = qualityTier == 0 ? 45 : (qualityTier == 1 ? 90 : 140);
+            SetTier(qualityTier);
             I.MakeAssets();
         }
 
@@ -98,7 +103,7 @@ namespace GuixuMo
             var col = q.GetComponent<Collider>(); if (col != null) Destroy(col);
             q.transform.SetParent(transform, false); q.SetActive(false);
             _quad = q.transform;
-            var tex = InkGen.PaperTex(64);
+            var tex = SoftInk.Cloud;
             _mistMat = new Material(Shader.Find("Sprites/Default"));
             _mistMat.mainTexture = tex;
             q.GetComponent<Renderer>().sharedMaterial = _mistMat;

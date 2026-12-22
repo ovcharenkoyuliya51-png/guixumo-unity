@@ -39,31 +39,10 @@ namespace GuixuMo
         }
 
         public static void Ring(Vector3 pos, Color color, float radius = 4f, float duration = 0.45f)
-        {
-            var g = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            var col = g.GetComponent<Collider>(); if (col != null) Object.Destroy(col);
-            g.transform.SetParent(Root, false);
-            g.transform.position = pos + Vector3.up * 0.08f;
-            g.transform.localScale = new Vector3(0.4f, 0.025f, 0.4f);
-            var mat = new Material(Shader.Find("Sprites/Default"));
-            mat.color = new Color(color.r, color.g, color.b, 0.55f);
-            g.GetComponent<Renderer>().sharedMaterial = mat;
-            var r = g.AddComponent<InkRing>(); r.maxRadius = radius; r.duration = duration;
-        }
+        { InkStroke.Ring(pos,color,radius,duration); }
 
         public static void Slash(Vector3 pos, Vector3 dir, Color color, float range = 4.5f, float width = 0.6f)
-        {
-            var g = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            var col = g.GetComponent<Collider>(); if (col != null) Object.Destroy(col);
-            g.transform.SetParent(Root, false);
-            g.transform.position = pos + dir.normalized * range * 0.45f + Vector3.up * 1.1f;
-            g.transform.rotation = Quaternion.LookRotation(dir.sqrMagnitude > 0.01f ? dir : Vector3.forward);
-            g.transform.localScale = new Vector3(width, 0.14f, range * 0.9f);
-            var mat = new Material(Shader.Find("Sprites/Default"));
-            mat.color = new Color(color.r, color.g, color.b, 0.8f);
-            g.GetComponent<Renderer>().sharedMaterial = mat;
-            g.AddComponent<InkFade>().life = 0.22f;
-        }
+        { InkStroke.Slash(pos,dir,color,range,width); }
 
         public static void Trail(Vector3 pos, Vector3 dir, Color color, float life = 0.35f, float size = 0.5f)
         {
@@ -126,6 +105,8 @@ namespace GuixuMo
     public class PlayerController : MonoBehaviour
     {
         public Transform body;
+        public float recoil;
+        public float stride;
         public float speed = 7.5f;
         public bool gliding;
         public float glideStamina = 4.5f, glideTimer;
@@ -149,7 +130,7 @@ namespace GuixuMo
             float maxCh = g.stats.legendDodgeCharge ? 3 : 2;
             if (dashCharges < maxCh) { dashRecharge += dt * (1f + g.stats.cdr * 0.01f); if (dashRecharge >= 3.5f) { dashCharges++; dashRecharge = 0f; } }
             Vector3 wish = Vector3.zero;
-            if (axis.sqrMagnitude > 0.02f)
+            if (axis.sqrMagnitude > .0001f)
             {
                 Quaternion rot = Quaternion.Euler(0, camYaw, 0);
                 wish = rot * new Vector3(axis.x, 0, axis.y);
@@ -159,7 +140,7 @@ namespace GuixuMo
             // 乘脉：靠近已激活灵脉节点并移动时短暂加速
             if (wish.sqrMagnitude > 0.02f && g.MoveSpeedBonus > 0) sp *= 1f + g.MoveSpeedBonus;
             Vector3 move = wish * sp;
-            if (transform.position.y > 0.05f)
+            if (gliding && transform.position.y > 0.05f)
             {
                 // 空中滑翔
                 glideTimer -= dt;
@@ -168,29 +149,19 @@ namespace GuixuMo
             var next = transform.position + move * dt;
             // 世界边界
             float lim = 610f;
-            next.x = Mathf.Clamp(next.x, -lim, lim); next.z = Mathf.Clamp(next.z, -lim, lim);
+            if(!g.inSecret) { next.x = Mathf.Clamp(next.x, -lim, lim); next.z = Mathf.Clamp(next.z, -lim, lim); }
             next.y = Mathf.MoveTowards(transform.position.y, World.GroundY(next), 12f * dt);
             transform.position = next;
-            if (wish.sqrMagnitude > 0.03f)
+            if (wish.sqrMagnitude > .0001f)
             {
                 bodyYaw = Mathf.Atan2(wish.x, wish.z) * Mathf.Rad2Deg;
                 Quaternion target = Quaternion.Euler(0, bodyYaw, 0);
-                transform.rotation = Quaternion.Slerp(transform.rotation, target, dt * 14f);
+                if (attackAnim <= 0 && castAnim <= 0) transform.rotation = Quaternion.Slerp(transform.rotation, target, dt * 14f);
                 _walkPhase += dt * 11f;
             }
             else _walkPhase += dt * 2f;
-            // 视觉步态
-            if (body != null)
-            {
-                float bob = wish.sqrMagnitude > 0.03f ? Mathf.Abs(Mathf.Sin(_walkPhase)) * 0.12f : Mathf.Sin(Time.time * 1.6f) * 0.025f;
-                body.localPosition = new Vector3(0, bob, 0);
-                float lean = wish.sqrMagnitude > 0.03f ? 6f : 0f;
-                body.localRotation = Quaternion.Euler(lean, 0, Mathf.Sin(_walkPhase) * 2f);
-                if (attackAnim > 0f)
-                    body.localRotation *= Quaternion.Euler(-18f * Mathf.Sin((1f - attackAnim / 0.25f) * Mathf.PI), 0, 0);
-                if (castAnim > 0f)
-                    body.localRotation *= Quaternion.Euler(0, 0, Mathf.Sin((1f - castAnim / 0.3f) * Mathf.PI) * 14f);
-            }
+            stride=Mathf.MoveTowards(stride,wish.magnitude,dt*10);
+            recoil=Mathf.Max(0,recoil-dt);
         }
 
         public bool TryDash(Vector3 dir)
@@ -199,8 +170,9 @@ namespace GuixuMo
             if (dir.sqrMagnitude < 0.01f) dir = transform.forward;
             dir.y = 0f; dir.Normalize();
             dashCharges--; dashCd = 0.6f; invulnerable = 0.22f;
+            for(int j=0;j<4;j++) InkStroke.Ring(transform.position+dir*(j*1.2f),new Color(.48f,.84f,.8f,.66f),.86f-j*.11f,.32f);
             transform.position += dir * 5f;
-            float lim = 610f; var p = transform.position; p.x = Mathf.Clamp(p.x, -lim, lim); p.z = Mathf.Clamp(p.z, -lim, lim); transform.position = p;
+            float lim = 610f; var p = transform.position; if(!Game.I.inSecret) { p.x = Mathf.Clamp(p.x, -lim, lim); p.z = Mathf.Clamp(p.z, -lim, lim); } transform.position = p;
             Fx.Trail(transform.position + Vector3.up * 1f, dir, new Color(0.62f, 0.74f, 0.72f), 0.3f, 0.7f);
             Fx.Ring(transform.position, new Color(0.65f, 0.78f, 0.74f), 2.2f, 0.28f);
             return true;
@@ -235,35 +207,38 @@ namespace GuixuMo
         public bool isPlayerMirror;
         public bool finalBoss;
         float _hitFlash = 0f;
+        Renderer[] parts;
+        readonly MaterialPropertyBlock flash = new MaterialPropertyBlock();
+        static readonly int Glow = Shader.PropertyToID("_EmissionColor");
         public System.Action<Enemy> onDeath;
 
         public void InitVisual()
         {
             if (visual != null) return;
-            visual = transform;
+            visual = new GameObject("BeastPose").transform; visual.SetParent(transform,false);
             Color col = new Color(0.36f, 0.42f, 0.40f);
             if (region >= 0 && region < GD.RegionNames.Length) col = Color.Lerp(col, GD.RegionGroundColors[region], 0.35f);
             if (elite) col = Color.Lerp(col, new Color(0.55f, 0.43f, 0.28f), 0.55f);
             if (boss) col = Color.Lerp(col, new Color(0.44f, 0.26f, 0.28f), 0.65f);
             if (isPlayerMirror) col = new Color(0.74f, 0.38f, 0.34f);
             // v3 水墨模型：普通怪四足异兽，符傀/自爆花/精英BOSS/心魔各自独立造型
-            if (kind == 0) ArtModelsExtra.BuildBeast(transform, col, elite ? 1.12f : 1f, false, elite);
-            else if (kind == 1) ArtModelsExtra.BuildPuppet(transform, col);
-            else if (kind == 2) ArtModelsExtra.BuildFlower(transform, col);
-            else if (kind == 5 || isPlayerMirror) ArtModelsExtra.BuildMirror(transform);
+            if (kind == 0) ArtModelsExtra.BuildBeast(visual, col, elite ? 1.12f : 1f, false, elite);
+            else if (kind == 1) ArtModelsExtra.BuildPuppet(visual, col);
+            else if (kind == 2) ArtModelsExtra.BuildFlower(visual, col);
+            else if (kind == 5 || isPlayerMirror) ArtModelsExtra.BuildMirror(visual);
             else
             {
                 float s = boss ? 1.62f : (elite ? 1.22f : 1f);
-                ArtModelsExtra.BuildBeast(transform, col, s, boss, true);
+                ArtModelsExtra.BuildBeast(visual, col, s, boss, true);
                 if (boss)
                 {
                     var spineMat = InkGen.Mat("bossSpine", new Color(0.56f, 0.40f, 0.30f));
                     for (int i = 0; i < 5; i++)
                     {
-                        var sp = InkGen.Prim(PrimitiveType.Cylinder, transform, new Vector3(0, (1.55f + i * 0.025f) * s, (0.50f - i * 0.30f) * s), new Vector3(0.10f * s, 0.42f * s, 0.26f * s), spineMat, "BossSpine");
+                        var sp = InkGen.Prim(PrimitiveType.Cylinder, visual, new Vector3(0, (1.55f + i * 0.025f) * s, (0.50f - i * 0.30f) * s), new Vector3(0.10f * s, 0.42f * s, 0.26f * s), spineMat, "BossSpine");
                         sp.transform.localRotation = Quaternion.Euler(-20f, 0, 0);
                     }
-                    InkGen.Prim(PrimitiveType.Sphere, transform, new Vector3(0, 2.28f * s, 1.42f * s), new Vector3(0.26f * s, 0.20f * s, 0.26f * s), InkGen.Mat("bossCrownGlow", new Color(0.86f, 0.56f, 0.28f), 1.8f), "BossCrown");
+                    InkGen.Prim(PrimitiveType.Sphere, visual, new Vector3(0, 2.28f * s, 1.42f * s), new Vector3(0.26f * s, 0.20f * s, 0.26f * s), InkGen.Mat("bossCrownGlow", new Color(0.86f, 0.56f, 0.28f), 1.8f), "BossCrown");
                 }
             }
         }
@@ -272,6 +247,9 @@ namespace GuixuMo
         public void TakeDamage(float dmg, bool crit, int elem, Vector3 from)
         {
             if (dead) return;
+            if (Game.I != null && Game.I.AtHome) return;
+            Sfx.Play("hit");
+            if(Game.I && Game.I.cam && (crit || Game.I.comboIndex==3 && Game.I.player.attackAnim>0)) Game.I.cam.impact=.095f;
             if (stun > 0f) dmg *= 1.25f;
             var g = Game.I;
             if (shieldHp > 0f)
@@ -282,6 +260,9 @@ namespace GuixuMo
             float final = dmg * (1f - Mathf.Clamp(def * 0.008f, 0f, 0.6f));
             if (shieldHp > 0f) final *= 0.5f;
             hp -= final;
+            if(parts==null) parts=visual.GetComponentsInChildren<Renderer>();
+            flash.SetColor(Glow,new Color(1.9f,1.8f,1.5f));
+            foreach(var part in parts) if(part) part.SetPropertyBlock(flash);
             _hitFlash = 0.12f;
             Color c = crit ? new Color(0.82f, 0.36f, 0.30f) : new Color(0.93f, 0.90f, 0.84f);
             FloatText.Spawn(transform.position + Vector3.up * (boss ? 4.6f : 2.7f), Mathf.RoundToInt(final).ToString() + (crit ? "!" : ""), c, crit ? 1.35f : 1f);
@@ -290,6 +271,7 @@ namespace GuixuMo
             {
                 Vector3 away = transform.position - from; away.y = 0f;
                 if (away.sqrMagnitude > 0.001f && !boss) transform.position += away.normalized * 0.18f;
+                if (!g.inSecret) transform.position = World.Outside(transform.position);
             }
             if (eliteAffix == 6 && from.sqrMagnitude > 0f) Recoil(from);
             if (hp <= 0f) Die();
@@ -305,12 +287,28 @@ namespace GuixuMo
         {
             if (dead) return;
             dead = true;
+            Fx.Burst(transform.position+Vector3.up,new Color(.15f,.25f,.24f),12,4);
             var g = Game.I;
             if (g != null && onDeath != null) onDeath(this);
             else if (g != null) g.OnEnemyDeath(this);
             Destroy(gameObject);
         }
 
+        void LateUpdate()
+        {
+            if(!visual || dead) return;
+            if(_hitFlash>0)
+            {
+                _hitFlash=Mathf.Max(0,_hitFlash-Time.deltaTime);
+                if(_hitFlash<=0 && parts!=null)
+                    foreach(var part in parts) if(part) part.SetPropertyBlock(null);
+            }
+            float wind=telegraph>0?1:0;
+            float gait=Mathf.Sin(wobble*(kind==1?4:9));
+            visual.localPosition=Vector3.up*(kind==1 ? .22f+.14f*gait:.066f*Mathf.Abs(gait));
+            visual.localRotation=Quaternion.Euler(-150*_hitFlash+12*wind,0,gait*3);
+            visual.localScale=Vector3.one*(isWorldBoss?1.25f:1f)*(1+.08f*wind);
+        }
         public void HitFlash(float dt)
         {
             if (_hitFlash > 0f) { _hitFlash -= dt; }
@@ -345,6 +343,7 @@ namespace GuixuMo
             transform.position += vel * dt;
             if (vel.sqrMagnitude > 0.01f) transform.rotation = Quaternion.LookRotation(vel.normalized);
             var g = Game.I; if (g == null) return;
+            if (!g.inSecret && World.Safe(transform.position) && !fromPlayer) { Destroy(gameObject); return; }
             if (fromPlayer)
             {
                 for (int i = g.enemies.Count - 1; i >= 0; i--)

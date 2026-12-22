@@ -3,6 +3,7 @@ using UnityEngine;
 
 namespace GuixuMo
 {
+    [DefaultExecutionOrder(-100)]
     public class Hud : MonoBehaviour
     {
         public static Vector2 MoveAxis;
@@ -13,7 +14,7 @@ namespace GuixuMo
         int _lookId = -1; Vector2 _lookLast;
         bool _joyMouse, _lookMouse;
         readonly List<Vector2> _taps = new List<Vector2>();
-        int _tapFrame = -1;
+        Texture2D _disc;
         Texture2D _white;
         Font _font;
         GUIStyle _btn, _btnSmall, _btnTiny, _label, _labelSmall, _title, _center, _centerBig, _panelBox, _barText;
@@ -23,61 +24,93 @@ namespace GuixuMo
         void Awake()
         {
             _white = new Texture2D(1, 1, TextureFormat.RGBA32, false); _white.SetPixel(0, 0, Color.white); _white.Apply(false);
-            Input.simulateMouseWithTouches = false;
+            Input.multiTouchEnabled=true; Input.simulateMouseWithTouches = false;
             _font = Resources.Load<Font>("GuixuSans");
             if (_font == null) _font = Font.CreateDynamicFontFromOSFont(new[] { "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback" }, 28);
         }
 
+        static readonly Vector2 Pad = new Vector2(180,512);
+        void Release()
+        {
+            _joyId=_lookId=-1; _joyMouse=_lookMouse=false;
+            MoveAxis=LookDelta=Vector2.zero;
+        }
+        void OnDisable(){ Release(); }
+        void OnApplicationFocus(bool focused){ if (!focused) Release(); }
+        void OnApplicationPause(bool paused){ if (paused) Release(); }
+
+        public static Vector2 StickAxis(Vector2 d)
+        {
+            d.y=-d.y;
+            return d.normalized*Mathf.InverseLerp(4,76,d.magnitude);
+        }
+        void BeginPad(Vector2 v)
+        {
+            _joyCenter=(v-Pad).sqrMagnitude<=110*110 ? Pad : v;
+            _joyPos=v;
+        }
+        bool showFps;
+        int frameSamples;
+        float elapsed, longest;
+        string frameInfo="采样中";
+        void SampleFrames()
+        {
+            float dt=Time.unscaledDeltaTime;
+            elapsed+=dt;frameSamples++;
+            longest=Mathf.Max(longest,dt);
+            if(elapsed<1f) return;
+            frameInfo=(frameSamples/elapsed).ToString("0.0")+" FPS · 最慢帧 "+(1000f*longest).ToString("0")+" ms";
+            elapsed=longest=0;frameSamples=0;
+        }
         void Update()
         {
-            var g = Game.I; if (g == null) return;
-            MoveAxis = Vector2.zero;
-            float W = Screen.width, H = Screen.height;
-            ComputeView(W, H);
-            // 手动多点触控点击分发：绕过 IMGUI 在移动端只认单指的限制，摇杆按住时另一根手指也能点技能
-            if (_tapFrame != Time.frameCount) { _tapFrame = Time.frameCount; _taps.Clear(); }
-            for (int ti = 0; ti < Input.touchCount; ti++)
+            var g=Game.I; if(!g) return;
+            float W=Screen.width,H=Screen.height;
+            ComputeView(W,H);
+            if(showFps) SampleFrames();
+            MoveAxis=Vector2.zero;
+            _taps.Clear();
+            bool play=g.State==GameState.Playing && !g.dead && string.IsNullOrEmpty(g.panel);
+            if(!play) Release();
+            bool joySeen=false,lookSeen=false;
+            for(int i=0;i<Input.touchCount;i++)
             {
-                var tb = Input.GetTouch(ti);
-                if (tb.phase == TouchPhase.Began) _taps.Add(ToVirtual(tb.position, W, H));
-            }
-            if (g.State != GameState.Playing) { LookDelta = Vector2.zero; return; }
-            if (g.TouchInputLocked) { LookDelta = Vector2.zero; _joyId = -1; _lookId = -1; return; }
-            // 触摸摇杆与镜头
-            for (int i = 0; i < Input.touchCount; i++)
-            {
-                var t = Input.GetTouch(i);
-                Vector2 v = ToVirtual(t.position, W, H);
-                if (t.phase == TouchPhase.Began)
+                var t=Input.GetTouch(i);
+                Vector2 v=ToVirtual(t.position,W,H);
+                bool began=t.phase==TouchPhase.Began;
+                if(began) _taps.Add(new Vector2(t.position.x,H-t.position.y));
+                if(!play || t.phase==TouchPhase.Canceled || t.phase==TouchPhase.Ended) continue;
+                if(began && _joyId<0 && v.x<465 && v.y>350)
                 {
-                    if (v.x < 460f && v.y > 380f && _joyId < 0) { _joyId = t.fingerId; _joyCenter = _joyPos = v; }
-                    else if (_lookId < 0 && v.x > 520f && v.y > 70f && v.y < 540f && !OverButton(v)) { _lookId = t.fingerId; _lookLast = v; }
+                    _joyId=t.fingerId; BeginPad(v);
                 }
-                else if (t.phase == TouchPhase.Moved || t.phase == TouchPhase.Stationary)
+                else if(began && _lookId<0 && v.x>520 && v.y>70 && v.y<540 && !OverButton(v))
                 {
-                    if (t.fingerId == _joyId) { _joyPos = v; Vector2 d = (_joyPos - _joyCenter) / 92f; MoveAxis = new Vector2(Mathf.Clamp(d.x, -1f, 1f), Mathf.Clamp(d.y, -1f, 1f)); }
-                    else if (t.fingerId == _lookId) { LookDelta += v - _lookLast; _lookLast = v; }
+                    _lookId=t.fingerId; _lookLast=v;
                 }
-                else if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled)
+                if(t.fingerId==_joyId){joySeen=true; _joyPos=v;}
+                if(t.fingerId==_lookId){lookSeen=true; LookDelta+=v-_lookLast; _lookLast=v;}
+            }
+            if(!joySeen) _joyId=-1;
+            if(!lookSeen) _lookId=-1;
+            if(!play)
+            {
+                if(!g.dead && Input.GetKeyDown(KeyCode.Escape)) g.panel="";
+                return;
+            }
+            if(Input.touchCount==0 && Input.GetMouseButton(0))
+            {
+                Vector2 v=ToVirtual(Input.mousePosition,W,H);
+                if(Input.GetMouseButtonDown(0))
                 {
-                    if (t.fingerId == _joyId) _joyId = -1;
-                    if (t.fingerId == _lookId) _lookId = -1;
+                    if(v.x<465 && v.y>350){_joyMouse=true; BeginPad(v);}
+                    else if(v.x>520 && v.y>70 && v.y<540 && !OverButton(v)){_lookMouse=true; _lookLast=v;}
                 }
+                if(_joyMouse) _joyPos=v;
+                if(_lookMouse){LookDelta+=v-_lookLast; _lookLast=v;}
             }
-            // 鼠标模拟
-            if (Input.GetMouseButtonDown(0))
-            {
-                Vector2 v = ToVirtual(Input.mousePosition, W, H);
-                if (v.x < 460f && v.y > 380f && _joyId < 0) { _joyMouse = true; _joyCenter = _joyPos = v; }
-                else if (v.x > 520f && v.y > 70f && v.y < 540f && !OverButton(v)) { _lookMouse = true; _lookLast = v; }
-            }
-            if (Input.GetMouseButton(0))
-            {
-                Vector2 v = ToVirtual(Input.mousePosition, W, H);
-                if (_joyMouse) { _joyPos = v; Vector2 d = (v - _joyCenter) / 92f; MoveAxis = new Vector2(Mathf.Clamp(d.x, -1f, 1f), Mathf.Clamp(d.y, -1f, 1f)); }
-                if (_lookMouse) { LookDelta += v - _lookLast; _lookLast = v; }
-            }
-            if (Input.GetMouseButtonUp(0)) { _joyMouse = false; _lookMouse = false; }
+            else _joyMouse=_lookMouse=false;
+            if(joySeen || _joyMouse) MoveAxis=StickAxis(_joyPos-_joyCenter);
             // 键盘
             Vector2 key = Vector2.zero;
             if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) key.y += 1f;
@@ -119,7 +152,7 @@ namespace GuixuMo
         bool OverButton(Vector2 v)
         {
             // 右下战斗区、右上菜单区、左下摇杆区、左侧快捷按钮区不触发镜头拖动
-            if (v.x > 1160f && v.y > 370f) return true;
+            if (v.x > 1140f && v.y > 300f) return true;
             if (v.x > 1020f && v.y < 150f) return true;
             if (v.x < 320f && v.y > 380f) return true;
             if (v.x < 150f && v.y > 110f && v.y < 250f) return true;
@@ -325,6 +358,12 @@ namespace GuixuMo
             if (g.panel == "dead") { DrawDeath(g); return; }
             if (!string.IsNullOrEmpty(g.panel)) { DrawToasts(g); DrawPanel(g); return; }
             DrawTopStatus(g);
+            if(showFps)
+            {
+                var rFps=VR(24,663,310,35);
+                Fill(rFps,new Color(.05f,.1f,.11f,.72f));
+                Label(rFps,frameInfo,Color.white,true,true);
+            }
             if (!g.dead) DrawMoveControls(g);
             DrawToasts(g);
             // 交互提示
@@ -347,22 +386,19 @@ namespace GuixuMo
 
         void DrawTopStatus(Game g)
         {
-            Panel(VR(16, 14, 430, 180), "");
-            var d = g.Data;
-            Label(VR(32, 22, 400, 38), GD.RealmName(d.stage) + "  ·  " + GD.RegionNames[Mathf.Clamp(g.inSecret ? g.secretRegion : g.currentRegion, 0, 5)] + (g.inSecret ? "秘境" : (g.VeinCountInRegion(g.currentRegion) > 0 ? "·灵脉" + g.VeinCountInRegion(g.currentRegion) : "")), new Color(0.95f, 0.92f, 0.84f), false, false);
-            Bar(VR(32, 66, 396, 30), g.hp / Mathf.Max(1f, g.maxHp), new Color(0.72f, 0.34f, 0.30f), Mathf.CeilToInt(g.hp) + " / " + Mathf.CeilToInt(g.maxHp) + (g.shield > 0 ? "  盾 " + Mathf.CeilToInt(g.shield) : ""));
-            Bar(VR(32, 102, 396, 24), g.mp / Mathf.Max(1f, g.maxMp), new Color(0.34f, 0.52f, 0.72f), "灵力 " + Mathf.FloorToInt(g.mp) + " / " + Mathf.CeilToInt(g.maxMp));
-            float qiNeed = d.stage >= 19 ? 1f : GD.QiReq(d.stage);
-            Bar(VR(32, 132, 300, 24), d.stage >= 19 ? 1f : d.qi / qiNeed, new Color(0.52f, 0.68f, 0.58f), d.stage >= 19 ? "化神圆满" : "修为 " + Mathf.FloorToInt(d.qi) + " / " + Mathf.FloorToInt(qiNeed));
-            Label(VR(338, 132, 120, 24), "丹毒 " + d.poison, new Color(0.82f, 0.72f, 0.60f), true, true);
-            Label(VR(32, 160, 400, 28), "灵石" + d.stones + " 灵尘" + d.dust + " 天工石" + d.celestial + " 药材" + d.herb + " 矿材" + d.ore, new Color(0.72f, 0.76f, 0.72f), false, true);
-
+            var d=g.Data;
+            Fill(VR(22,18,365,123),new Color(.06f,.13f,.14f,.64f));
+            Label(VR(34,19,343,32),GD.RealmName(d.stage)+"  ·  "+(g.AtHome?"洞府 · 安全区":GD.RegionNames[g.inSecret?g.secretRegion:g.currentRegion])+"   丹毒 "+d.poison,new Color(.94f,.91f,.78f),false,true);
+            Bar(VR(34,54,336,25),g.hp/Mathf.Max(1,g.maxHp),new Color(.61f,.29f,.23f),Mathf.CeilToInt(g.hp)+" / "+Mathf.CeilToInt(g.maxHp)+(g.shield>0?"  盾 "+Mathf.CeilToInt(g.shield):""));
+            Bar(VR(34,82,336,25),g.mp/Mathf.Max(1,g.maxMp),new Color(.23f,.44f,.53f),"灵力 "+Mathf.FloorToInt(g.mp)+" / "+Mathf.CeilToInt(g.maxMp));
+            float need=d.stage>=19?1:GD.QiReq(d.stage);
+            Bar(VR(34,110,336,25),d.stage>=19?1:d.qi/need,new Color(.29f,.49f,.42f),d.stage>=19?"化神圆满":"修为 "+Mathf.FloorToInt(d.qi)+" / "+Mathf.FloorToInt(need));
             // 右上功能
             string[] names = { "角色", "背包", "功法", "洞府", "突破", "设置" };
             for (int i = 0; i < names.Length; i++)
             {
-                float x = VW - 16 - (names.Length - i) * 104f + 6f;
-                if (Btn(VR(x, 18, 98, 48), names[i], true))
+                float x = VW - 16 - (names.Length - i) * 89f + 6f;
+                if (Btn(VR(x, 18, 83, 48), names[i], true))
                 {
                     if (names[i] == "角色") g.panel = "stat";
                     else if (names[i] == "背包") g.panel = "bag";
@@ -404,55 +440,56 @@ namespace GuixuMo
             Vector2 delta = knob - center; if (delta.magnitude > 78f) delta = delta.normalized * 78f;
             DrawCircle(center + delta, 32f, new Color(0.80f, 0.78f, 0.72f, 0.50f));
 
-            // 主攻击键（右下最大）
-            if (Btn(VR(1408, 548, 160, 150), "攻\n击", false, true)) g.PlayerAttack();
-
-            // 三个技能键：左下扇形展开，互不重叠
-            int activeCount = GD.ActiveSlots(g.Data.stage);
-            string[] slab = new string[3];
-            for (int i = 0; i < 3; i++)
+            if(Seal(1482,610,78,"攻击",true)) g.PlayerAttack();
+            for(int i=0;i<3;i++)
             {
-                int sid = g.Data.activeSlots[i];
-                if (i >= activeCount || sid < 0) slab[i] = "锁";
-                else
-                {
-                    var def = GD.Actives[sid];
-                    string nm = def.name.Substring(0, Mathf.Min(2, def.name.Length));
-                    slab[i] = nm + (g.skillCd[sid] > 0.05f ? "\n" + g.skillCd[sid].ToString("0.0") : "");
-                }
+                int id=g.Data.activeSlots[i];
+                if(i>=GD.ActiveSlots(g.Data.stage) || id<0 || id>=GD.Actives.Length) continue;
+                string label=ShortName(GD.Actives[id].name);
+                if(g.skillCd[id]>.05f) label+="\n"+g.skillCd[id].ToString("0.0");
+                if(Seal(i==0?1346:1214,i==0?646:(i==1?578:465),51,label,g.skillCd[id]<=.05f)) g.UseSkillSlot(i);
             }
-            if (Btn(VR(1250, 624, 132, 72), slab[0], true, g.Data.activeSlots[0] >= 0 && g.skillCd[g.Data.activeSlots[0]] <= 0.05f)) g.UseSkillSlot(0);
-            if (Btn(VR(1212, 548, 132, 72), slab[1], true, g.Data.activeSlots[1] >= 0 && g.skillCd[g.Data.activeSlots[1]] <= 0.05f)) g.UseSkillSlot(1);
-            if (Btn(VR(1212, 472, 132, 72), slab[2], true, g.Data.activeSlots[2] >= 0 && g.skillCd[g.Data.activeSlots[2]] <= 0.05f)) g.UseSkillSlot(2);
-
-            // 遁光
-            string dashText = "遁光\n" + g.player.dashCharges;
-            if (Btn(VR(1364, 462, 120, 70), dashText, true, g.player.dashCharges > 0)) g.Dash(MoveAxis);
-
-            // 法宝、丹药、交互：放在攻击键上方一排，互不重叠
-            bool hasArt = g.Data.artifactMain >= 0 && (g.Data.artifactMask & (1 << g.Data.artifactMain)) != 0;
-            string artName = hasArt ? ShortName(GD.Artifacts[g.Data.artifactMain].name) : "法宝";
-            if (Btn(VR(1494, 462, 96, 70), artName + (g.artifactCd > 0.05f ? "\n" + g.artifactCd.ToString("0.0") : ""), true, hasArt && g.artifactCd <= 0.05f)) g.UseArtifact();
-            int pills = GD.PillCount(g.Data, 0);
-            if (Btn(VR(1364, 392, 110, 60), "回春\n" + pills, true, pills > 0)) g.UsePill(0);
-            if (Btn(VR(1494, 392, 96, 60), "交互", true, g.nearInteract != null || g.inSecret)) g.Interact();
+            if(Seal(1364,485,51,"遁光\n"+g.player.dashCharges,g.player.dashCharges>0)) g.Dash(MoveAxis);
+            bool art=g.Data.artifactMain>=0 && (g.Data.artifactMask & (1<<g.Data.artifactMain))!=0;
+            if(Seal(1502,452,50,(art?ShortName(GD.Artifacts[g.Data.artifactMain].name):"法宝")+(g.artifactCd>.05f?"\n"+g.artifactCd.ToString("0.0"):""),art && g.artifactCd<=.05f)) g.UseArtifact();
+            int pills=GD.PillCount(g.Data,0);
+            if(Seal(1294,369,45,"回春\n"+pills,pills>0)) g.UsePill(0);
+            if((g.nearInteract!=null || g.inSecret) && Seal(1420,350,46,"交互",true)) g.Interact();
 
             // 左侧小按钮（与摇杆分离）
-            if (Btn(VR(28, 128, 104, 46), "丹炉", true)) { g.panel = "home"; g.subTab = "alchemy"; }
-            if (Btn(VR(28, 180, 104, 46), "器坊", true)) { g.panel = "home"; g.subTab = "forge"; }
-            if (Btn(VR(28, 232, 104, 46), "秘境", true)) { g.secretPortal = 0; g.secretSelectFloor = Mathf.Max(1, g.Data.unlockedTier); g.panel = "secret"; }
+            if (Btn(VR(28, 158, 104, 50), "丹炉", true)) { g.panel = "home"; g.subTab = "alchemy"; }
+            if (Btn(VR(28, 216, 104, 50), "器坊", true)) { g.panel = "home"; g.subTab = "forge"; }
+            if (Btn(VR(28, 274, 104, 50), "秘境", true)) { g.secretPortal = 0; g.secretSelectFloor = Mathf.Max(1, g.Data.unlockedTier); g.panel = "secret"; }
         }
 
         string ShortName(string n) { return n.Length > 2 ? n.Substring(0, 2) : n; }
 
         void DrawCircle(Vector2 vc, float radius, Color c)
         {
-            // 用中心点加四边填充近似圆角方块（GUI 无圆角）
-            Vector2 p = new Vector2(_ox + vc.x * _s, _oy + vc.y * _s);
-            float r = radius * _s;
-            Fill(new Rect(p.x - r, p.y - r * 0.86f, r * 2, r * 1.72f), c);
-            Fill(new Rect(p.x - r * 0.86f, p.y - r, r * 1.72f, r * 2), c);
-            Fill(new Rect(p.x - r * 0.55f, p.y - r * 0.55f, r * 1.1f, r * 1.1f), c);
+            if(!_disc)
+            {
+                _disc=new Texture2D(128,128,TextureFormat.RGBA32,true);
+                for(int y=0;y<128;y++) for(int x=0;x<128;x++)
+                {
+                    float dx=x-63.5f,dy=y-63.5f,a=Mathf.Atan2(dy,dx);
+                    float r=Mathf.Sqrt(dx*dx+dy*dy)+.63f*Mathf.Sin(a*7)+.34f*Mathf.Cos(a*15);
+                    float opacity=Mathf.Clamp01(63-r)*(r>56 && r<59?.36f:1f);
+                    _disc.SetPixel(x,y,new Color(1,1,1,opacity));
+                }
+                _disc.Apply(true,true);
+            }
+            Color old=GUI.color; GUI.color=c;
+            GUI.DrawTexture(VR(vc.x-radius,vc.y-radius,radius*2,radius*2),_disc); GUI.color=old;
+        }
+
+        bool Seal(float x,float y,float r,string label,bool ready)
+        {
+            var p=new Vector2(x,y);
+            DrawCircle(p,r,new Color(.84f,.78f,.61f,ready ? .76f:.32f));
+            DrawCircle(p,r-3,new Color(.055f,.15f,.16f,ready ? .9f:.77f));
+            Rect hit=VR(x-r,y-r,r*2,r*2);
+            Label(hit,label,ready?new Color(1,.95f,.8f):new Color(.8f,.83f,.82f),true,r<60);
+            return Hit(hit);
         }
 
         void DrawToasts(Game g)
@@ -893,6 +930,10 @@ namespace GuixuMo
             if (Btn(VR(560, 344, 480, 56), "立即存档")) { g.SaveAll(); g.Toast("已存档"); }
             Label(VR(560, 412, 480, 56), "操作：左侧摇杆移动 · 右下攻击/技能/遁光/法宝/交互\n右半屏空白处拖动转视角 · 靠近地标按交互", new Color(0.70f, 0.74f, 0.72f), true, true);
             if (Btn(VR(560, 486, 480, 54), "返回主菜单（自动存档）", false, false)) g.ReturnToMenu();
+            if(Btn(VR(560,614,480,46),"显示帧率与最慢帧 · "+(showFps?"开":"关"),true))
+            {
+                showFps=!showFps; frameSamples=0; elapsed=longest=0; frameInfo="采样中";
+            }
             if (Btn(VR(560, 558, 480, 44), "清空存档重新开始", true, false)) {
                 Game.ClearSave(); g.Data = new SaveData(); g.panel = ""; g.State = GameState.Splash;
             }

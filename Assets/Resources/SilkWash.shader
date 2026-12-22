@@ -1,24 +1,60 @@
 Shader "GuixuMo/SilkWash"
 {
+ Properties {
+  _Color ("Base", Color)=(1,1,1,1)
+  _MainTex ("Wash",2D)="white"{}
+  _Glossiness ("Silk", Range(0,1))=.11
+  _VertexTint ("Pigment", Float)=0
+  _Ground ("Landscape", Float)=0
+  _EmissionColor ("Glow",Color)=(0,0,0,0)
+ }
  SubShader
  {
   Tags { "RenderType"="Opaque" }
   CGPROGRAM
   #pragma surface surf Standard noforwardadd exclude_path:deferred
   #pragma target 3.0
-  struct Input { float4 color : COLOR; float3 worldNormal; float3 worldPos; };
+  sampler2D _MainTex;
+  fixed4 _Color,_EmissionColor;
+  half _VertexTint,_Glossiness,_Ground;
+  struct Input { float4 color : COLOR; float3 worldNormal; float3 worldPos; float2 uv_MainTex; };
   void surf(Input i, inout SurfaceOutputStandard o)
   {
-    half3 pigment = i.color.rgb;
+    half3 dye = i.color.rgb;
     #ifndef UNITY_COLORSPACE_GAMMA
-      pigment = GammaToLinearSpace(pigment);
+      dye = GammaToLinearSpace(dye);
     #endif
-    half edge = 1-smoothstep(.05,.34,abs(dot(normalize(i.worldNormal), normalize(UnityWorldSpaceViewDir(i.worldPos)))));
-    o.Albedo = lerp(pigment,pigment*.41+half3(.018,.031,.034),edge*.82);
-    o.Emission = o.Albedo*.09;
-    o.Metallic = 0;
-    o.Smoothness = .13;
-    o.Alpha = 1;
+    half3 pigment = _Color.rgb*lerp(half3(1,1,1),dye,_VertexTint);
+    float2 p=i.worldPos.xz;
+    half3 grain=tex2D(_MainTex,i.uv_MainTex).rgb;
+    if(_Ground>.5)
+    {
+        half noise=tex2D(_MainTex,p*.09).g;
+        float path=abs(p.x-3.7*sin((p.y+12)*.106));
+        float bend=abs(length(p*float2(.83,1))-13.2);
+        float dist=min(path,bend)+(noise-.55)*2.5;
+        half road=1-smoothstep(.76,2.7,dist);
+        half moss=1-smoothstep(.2,.66,grain.g);
+        half3 grass=lerp(grain,half3(.29,.40,.31),.22+.14*moss);
+        half3 earth=half3(.59,.46,.33)*(.72+noise*.52);
+        half court=1-smoothstep(32,70,length(p));
+        pigment=lerp(grain,lerp(grass,earth,road),court);
+        pigment*=.92+.12*noise;
+        pigment*=.83+.17*smoothstep(9,10.2,length(p));
+    }
+    else
+    {
+        float2 sheet=(i.worldPos.xz+i.worldPos.y*float2(.37,.91))*.27;
+        pigment*=.88+.14*tex2D(_MainTex,sheet).r;
+    }
+    float3 n=normalize(i.worldNormal);
+    half edge=1-smoothstep(.04,.285,abs(dot(n,normalize(UnityWorldSpaceViewDir(i.worldPos)))));
+    half light=dot(n,normalize(float3(.44,.84,-.3)));
+    pigment*=.83+.09*smoothstep(-.23,-.07,light)+.08*smoothstep(.43,.55,light);
+    o.Albedo=lerp(pigment,pigment*.24+half3(.018,.028,.028),edge*.91);
+    o.Emission=o.Albedo*.095+_EmissionColor.rgb*.28;
+    o.Smoothness=_Glossiness;
+    o.Metallic=0;o.Alpha=1;
   }
   ENDCG
  }
