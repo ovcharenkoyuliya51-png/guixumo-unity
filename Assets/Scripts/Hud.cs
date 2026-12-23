@@ -71,7 +71,7 @@ namespace GuixuMo
             bool play=g.State==GameState.Playing && !g.dead && string.IsNullOrEmpty(g.panel);
             if(pad.gameObject.activeSelf!=play) pad.gameObject.SetActive(play);
             if(!play) Release();
-            else { pad.Layout(); pad.Poll(); MoveAxis=pad.Axis; }
+            else { pad.Poll(ScreenToPad); MoveAxis=pad.Axis; }
             bool lookSeen=false;
             for(int i=0;i<Input.touchCount;i++)
             {
@@ -134,6 +134,7 @@ namespace GuixuMo
             if (Input.GetKeyDown(KeyCode.Escape)) g.panel = "";
         }
 
+        Vector2 ScreenToPad(Vector2 p)=>ToVirtual(p,Screen.width,Screen.height);
         void ComputeView(float W, float H)
         {
             // 自适应：按 1600x720 设计稿等比缩放；保证内容始终在安全区内，并且宽屏/刘海屏不会把操作区挤到屏外
@@ -278,7 +279,7 @@ namespace GuixuMo
             Label(VR(780,269,40,72),"松\n庭",Color.white,true,true);
             Label(VR(0,371,VW,44),"云  起  青  山    ·    剑  入  归  墟",new Color(.18f,.29f,.27f),true,true);
             if (Btn(VR(620, 470, 360, 76), "踏 入 归 墟")) g.State = g.Data.hasSave ? GameState.Menu : GameState.RootSelect;
-            Label(VR(0, 660, VW, 36), "松庭卷    /    5.3", new Color(0.45f, 0.47f, 0.44f), true, true);
+            Label(VR(0, 660, VW, 36), "青岚宗    /    5.5", new Color(0.45f, 0.47f, 0.44f), true, true);
         }
 
         void DrawMenu(Game g)
@@ -360,7 +361,7 @@ namespace GuixuMo
                 var r=VR(173,156,410,110);
                 Fill(r,new Color(.04f,.1f,.11f,.83f));
                 var pos=g.player.transform.position;
-                string info="V5.3  "+pad.Source+"  触点 "+Input.touchCount+"  ID "+(pad.Pointer==-99?"—":pad.Pointer.ToString())+
+                string info="V5.5  "+pad.Source+"  触点 "+Input.touchCount+"  ID "+(pad.Pointer==-99?"—":pad.Pointer.ToString())+
                     "\n输入 "+MoveAxis.ToString("F2")+"   速度 "+g.player.actualSpeed.ToString("F2")+
                     "\n坐标 "+new Vector2(pos.x,pos.z).ToString("F2")+"   帧 "+g.player.motionFrame;
                 Label(r,info,Color.white,true,true);
@@ -389,7 +390,7 @@ namespace GuixuMo
         {
             var d=g.Data;
             Fill(VR(22,18,365,123),new Color(.06f,.13f,.14f,.64f));
-            Label(VR(34,19,343,32),GD.RealmName(d.stage)+"  ·  "+(g.AtHome?"洞府 · 安全区":GD.RegionNames[g.inSecret?g.secretRegion:g.currentRegion])+"   丹毒 "+d.poison,new Color(.94f,.91f,.78f),false,true);
+            Label(VR(34,19,343,32),GD.RealmName(d.stage)+"  ·  "+(g.AtHome?"青岚宗 · 安全区":GD.RegionNames[g.inSecret?g.secretRegion:g.currentRegion])+"   丹毒 "+d.poison,new Color(.94f,.91f,.78f),false,true);
             Bar(VR(34,54,336,25),g.hp/Mathf.Max(1,g.maxHp),new Color(.61f,.29f,.23f),Mathf.CeilToInt(g.hp)+" / "+Mathf.CeilToInt(g.maxHp)+(g.shield>0?"  盾 "+Mathf.CeilToInt(g.shield):""));
             Bar(VR(34,82,336,25),g.mp/Mathf.Max(1,g.maxMp),new Color(.23f,.44f,.53f),"灵力 "+Mathf.FloorToInt(g.mp)+" / "+Mathf.CeilToInt(g.maxMp));
             float need=d.stage>=19?1:GD.QiReq(d.stage);
@@ -431,6 +432,18 @@ namespace GuixuMo
 
         void DrawMoveControls(Game g)
         {
+            if(string.IsNullOrEmpty(g.panel)){
+                Vector2 center=TravelPad.Home;
+                Vector2 knob=center+new Vector2(pad.Axis.x,-pad.Axis.y)*63;
+                DrawCircle(center,91,new Color(.79f,.74f,.57f,.66f));
+                DrawCircle(center,88,new Color(.05f,.13f,.14f,.53f));
+                for(int i=0;i<8;i++){
+                    float a=i*Mathf.PI/4;
+                    DrawCircle(center+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*77, i%2==0?4:2, Brass);
+                }
+                DrawCircle(knob,33,Brass);
+                DrawCircle(knob,30,new Color(.78f,.84f,.76f,.98f));
+            }
             // 以 1600x720 设计分辨率为基准，整套控件按屏幕等比缩放（ComputeView）；
             // 右下技能区使用明确分区，所有按钮互不重叠，触摸热区不小于 96x64 设计像素。
             if(Seal(1100,550,46,g.lockTarget?"解除":"锁定",true)) g.ToggleLock();

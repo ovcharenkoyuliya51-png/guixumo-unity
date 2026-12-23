@@ -12,7 +12,7 @@ namespace GuixuMo.EditorTools
         public static void Build()
         {
             PreExport();
-            string path = EditorUtility.SaveFilePanel("保存 APK", "", "GuixuMo-5.3.apk", "apk");
+            string path = EditorUtility.SaveFilePanel("保存 APK", "", "GuixuMo-5.5.apk", "apk");
             if (!string.IsNullOrEmpty(path)) Export(path);
         }
 
@@ -20,10 +20,10 @@ namespace GuixuMo.EditorTools
         public static void PreExport()
         {
             if(EditorUserBuildSettings.activeBuildTarget!=BuildTarget.Android)
-                throw new UnityEditor.Build.BuildFailedException("Select Android before exporting V5.3.");
+                throw new UnityEditor.Build.BuildFailedException("Select Android before exporting V5.5.");
             ValidateAssets();
-            PlayerSettings.bundleVersion="5.3.0";
-            PlayerSettings.Android.bundleVersionCode=Mathf.Max(50300,PlayerSettings.Android.bundleVersionCode);
+            PlayerSettings.bundleVersion="5.5.0";
+            PlayerSettings.Android.bundleVersionCode=Mathf.Max(50500,PlayerSettings.Android.bundleVersionCode);
             EditorUserBuildSettings.buildAppBundle=false;
             EditorUserBuildSettings.exportAsGoogleAndroidProject=false;
             PlayerSettings.companyName = "GuixuMo";
@@ -49,26 +49,26 @@ namespace GuixuMo.EditorTools
                 bool hero=id=="Swordsman" || id=="Moon";
                 var data=System.IO.File.ReadAllBytes(root+id+".bytes");
                 var map=hero?System.IO.File.ReadAllBytes(root+(id=="Moon"?"MoonBones":"Bones")+".bytes"):null;
-                if(!InkMesh.Valid(data,map,hero)) throw new UnityEditor.Build.BuildFailedException("Invalid V5.3 mesh: "+id);
+                if(!InkMesh.Valid(data,map,hero)) throw new UnityEditor.Build.BuildFailedException("Invalid V5.5 mesh: "+id);
             }
-            foreach(string file in new[]{"SilkWash.shader","InkBackup.shader","Stroke.shader","GuixuSans.ttf"})
+            foreach(string file in new[]{"Qinglan.bytes","QSilk.shader","QMap0.png","QMap1.png","QMap2.png","QMap3.jpg","QMap4.png","QMap5.png","SilkWash.shader","InkBackup.shader","Stroke.shader","GuixuSans.ttf"})
                 if(!System.IO.File.Exists(root+file)) throw new UnityEditor.Build.BuildFailedException("Missing "+file);
             if(!System.IO.File.Exists("Assets/Scenes/Main.unity")) throw new UnityEditor.Build.BuildFailedException("Missing Main scene");
-            Debug.Log("GuixuMo V5.3 asset preflight passed");
+            Debug.Log("GuixuMo V5.5 asset preflight passed");
         }
 
         public static void BuildBatch()
         {
             PreExport();
             System.IO.Directory.CreateDirectory("Builds/Android");
-            Export("Builds/Android/GuixuMo-5.3.apk");
+            Export("Builds/Android/GuixuMo-5.5.apk");
         }
         static void Export(string path)
         {
             var report=BuildPipeline.BuildPlayer(new[]{"Assets/Scenes/Main.unity"},path,BuildTarget.Android,BuildOptions.None);
             if(report.summary.result!=BuildResult.Succeeded || !System.IO.File.Exists(path))
                 throw new UnityEditor.Build.BuildFailedException("Android build failed: "+report.summary.result);
-            Debug.Log("V5.3 APK "+path);
+            Debug.Log("V5.5 APK "+path);
         }
 
         [MenuItem("GuixuMo/Open Main Scene")]

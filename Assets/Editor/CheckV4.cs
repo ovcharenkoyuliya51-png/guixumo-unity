@@ -11,7 +11,7 @@ namespace GuixuMo.EditorTools
             if(!ok) throw new System.InvalidOperationException(label);
         }
 
-        [MenuItem("GuixuMo/Check V5.3")]
+        [MenuItem("GuixuMo/Check V5.5")]
         public static void Run()
         {
             Require(World.Safe(World.Spawn),"Spawn");
@@ -40,7 +40,7 @@ namespace GuixuMo.EditorTools
             Require(!InkMesh.Valid(hero,weights,true),"Bad bone");
             hero[hero.Length-1]=255;
             Require(!InkMesh.Valid(hero,null,false),"Out of range index");
-            foreach(string id in new[]{"SilkWash","Stroke","InkBackup"})
+            foreach(string id in new[]{"QSilk","SilkWash","Stroke","InkBackup"})
             {
                 var shader=Resources.Load<Shader>(id);
                 Require(shader && shader.isSupported && !ShaderUtil.ShaderHasError(shader),id);
@@ -60,11 +60,11 @@ namespace GuixuMo.EditorTools
                 var g=Game.I;
                 Require(g && g.player,"Player");
                 var skin=g.player.GetComponentInChildren<SkinnedMeshRenderer>();
-                Require(skin && skin.bones.Length==18,"Rig");
+                Require(skin && skin.bones.Length==(g.Data.alternateRobe?18:77),"Rig");
                 if(g.AtHome) foreach(var enemy in g.enemies)
                     Require(!enemy || !World.Safe(enemy.transform.position),"Enemy in home");
             }
-            Debug.Log("GuixuMo V5.3 checks passed");
+            Debug.Log("GuixuMo V5.5 checks passed");
         }
     }
 }

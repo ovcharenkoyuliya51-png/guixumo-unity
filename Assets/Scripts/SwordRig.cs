@@ -7,6 +7,7 @@ namespace GuixuMo
         readonly Transform[] b = new Transform[18];
         PlayerController actor;
         float phase, fall, still, sway, swaySpeed;
+        bool wasRiding;
         TrailRenderer ribbon;
 
         public static void Bind(Transform root, Mesh mesh, Material material, byte[] ids)
@@ -60,7 +61,9 @@ namespace GuixuMo
             if(!actor) actor=GetComponentInParent<PlayerController>();
             if(!actor || !Game.I) return;
             float dt=Time.deltaTime;
-            float run=actor.stride;
+            bool riding=(actor.gliding || (wasRiding && actor.air>.06f)) && !Game.I.dead;
+            wasRiding=riding;
+            float run=riding?0:actor.stride;
             phase+=dt*(6+run*6);
             float step=Mathf.Sin(phase)*run, breathe=Mathf.Sin(Time.time*2);
             float a=1-Mathf.Clamp01(actor.attackAnim/.3f);
@@ -73,7 +76,7 @@ namespace GuixuMo
             float dash=Mathf.Clamp01((actor.dashCd-.38f)/.22f);
             fall=Mathf.MoveTowards(fall,Game.I.dead?1:0,dt*2);
             still=run>.01f || cut>.01f || cast>.01f || !Game.I.AtHome?0:still+dt;
-            float rest=Mathf.InverseLerp(7,8,still);
+            float rest=riding?0:Mathf.InverseLerp(7,8,still);
             transform.localPosition=Vector3.up*(actor.air+.046f*Mathf.Abs(step)+.009f*breathe+.02f*rest);
             transform.localRotation=Quaternion.Euler(6*run+24*dash-84*fall-76*actor.recoil,0,0);
             b[1].localRotation=Quaternion.Euler(2*breathe+9*cut,step*8+sweep*.58f+(combo==3?360*Mathf.SmoothStep(0,1,a):0),-4*step);
@@ -96,15 +99,26 @@ namespace GuixuMo
             b[16].localRotation=Quaternion.Euler(8*run+15*dash,0,sway+5*breathe);
             b[17].localRotation=Quaternion.Euler(13*run+8*cast,0,-sway);
             b[11].localPosition=Vector3.zero;
-            if(actor.gliding && fall==0)
+            b[11].localScale=Vector3.one;
+            if(riding && fall==0)
             {
-                b[11].position=actor.transform.position+Vector3.up*(actor.air-.036f)-actor.transform.forward*.6f;
-                b[11].rotation=actor.transform.rotation;
-                b[3].localRotation=Quaternion.Euler(8,0,-67);
-                b[5].localRotation=Quaternion.Euler(8,0,67);
+                transform.localRotation=Quaternion.identity;
+                transform.localPosition=Vector3.up*actor.air;
+                b[1].localRotation=Quaternion.Euler(5+1.5f*breathe,-12,0);
+                b[3].localRotation=Quaternion.Euler(-32,0,-19);
+                b[4].localRotation=Quaternion.Euler(-45,35,0);
+                b[5].localRotation=Quaternion.Euler(19,0,24);
+                b[6].localRotation=Quaternion.Euler(-8,0,0);
+                b[7].localRotation=Quaternion.Euler(-10,0,0);
+                b[8].localRotation=Quaternion.Euler(9,0,0);
+                b[9].localRotation=Quaternion.Euler(22,0,3*breathe);
+                b[10].localRotation=Quaternion.Euler(26,0,0);
+                // The wrist is an ancestor. Resolve the sword only after posing both arms.
+                b[11].localScale=new Vector3(3.6f,1.4f,1.9f);
+                b[11].SetPositionAndRotation(actor.transform.position+Vector3.up*(actor.air-.025f)-actor.transform.forward*1.05f,actor.transform.rotation);
             }
-            if(actor.gliding && !ribbon.emitting) ribbon.Clear();
-            ribbon.emitting=(actor.gliding || cut>.35f) && fall==0;
+            if(riding && !ribbon.emitting) ribbon.Clear();
+            ribbon.emitting=(riding || cut>.35f) && fall==0;
         }
     }
 }

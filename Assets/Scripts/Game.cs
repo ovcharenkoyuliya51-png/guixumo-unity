@@ -1198,7 +1198,8 @@ namespace GuixuMo
             switch (it.kind)
             {
                 case InteractKind.Home:
-                    panel = "home"; subTab = "home"; break;
+                    panel=it.index==3?"skill":"home";
+                    subTab=it.index==1?"alchemy":it.index==2?"forge":"home"; break;
                 case InteractKind.Teleport:
                     if (!Data.teleportsActivated[it.index])
                     {

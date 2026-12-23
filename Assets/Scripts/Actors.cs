@@ -110,7 +110,7 @@ namespace GuixuMo
         public int motionFrame;
         public float speed = 7.5f;
         public bool gliding;
-        public float air, jump;
+        public float air, jump, flightTime;
         public void Lift()
         {
             if(gliding){gliding=false;return;}
@@ -121,7 +121,8 @@ namespace GuixuMo
         public void Fly()
         {
             if(!gliding && glideStamina<1) return;
-            gliding=!gliding; jump=0;
+            if(!gliding && (air>.05f || jump>0 || attackAnim>0 || castAnim>0))return;
+            gliding=!gliding; jump=0; flightTime=0;
         }
         public float glideStamina = 4.5f, glideTimer;
         public float invulnerable = 0f;
@@ -150,7 +151,7 @@ namespace GuixuMo
                 wish = rot * new Vector3(axis.x, 0, axis.y);
                 if (wish.sqrMagnitude > 1f) wish.Normalize();
             }
-            float sp = speed * (gliding ? 1.25f : 1f);
+            float sp = speed * (gliding && flightTime>=.60f ? 1.25f : 1f);
             // 乘脉：靠近已激活灵脉节点并移动时短暂加速
             if (wish.sqrMagnitude > 0.02f && g.MoveSpeedBonus > 0) sp *= 1f + g.MoveSpeedBonus;
             Vector3 move = wish * sp;
@@ -161,7 +162,18 @@ namespace GuixuMo
             }
             else glideStamina=Mathf.Min(4.5f,glideStamina+.75f*dt);
             jump=Mathf.Max(0,jump-dt);
-            air=Mathf.MoveTowards(air,gliding?1.52f:1.3f*Mathf.Sin(jump*Mathf.PI/.65f),dt*7);
+            if(g.dead)gliding=false;
+            if(gliding){
+                flightTime+=dt;
+                float t=flightTime;
+                // Rise, descend to the blade, then fly together.
+                if(t<.34f)air=1.04f*(1-Mathf.Pow(1-t/.34f,2));
+                else if(t<.60f)air=1.04f-.46f*Mathf.Pow((t-.34f)/.26f,2);
+                else air=Mathf.SmoothStep(.58f,1.52f,(t-.60f)/.47f);
+            } else {
+                flightTime=0;
+                air=Mathf.MoveTowards(air,1.3f*Mathf.Sin(jump*Mathf.PI/.65f),dt*5);
+            }
             var next = transform.position + move * dt;
             // 世界边界
             float lim = 610f;

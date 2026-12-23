@@ -101,6 +101,7 @@ namespace GuixuMo
         public static void Player(Transform root)
         {
             if(Game.I.Data.alternateRobe && Load(root,"Moon")) return;
+            if(QinglanRig.Load(root)) return;
             if(Load(root,"Swordsman")) return;
             if(Load(root,"QingHe")) return;
             ArtModels.BuildCultivator(root,new Color(.77f,.81f,.77f),new Color(.84f,.77f,.63f));

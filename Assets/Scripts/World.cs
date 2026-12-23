@@ -37,7 +37,7 @@ namespace GuixuMo
         }
 
         public const float Sanctuary = 38f;
-        public static Vector3 Spawn => new Vector3(0, GroundY(new Vector3(0,0,-11.4f)), -11.4f);
+        public static Vector3 Spawn => new Vector3(0, GroundY(new Vector3(0,0,-25.5f)), -25.5f);
         public static bool Safe(Vector3 p) => p.x*p.x+p.z*p.z <= Sanctuary*Sanctuary;
         public static Vector3 Outside(Vector3 p, float margin=3f)
         {
@@ -62,6 +62,9 @@ namespace GuixuMo
                 var step=NorthStep(i);
                 if(Mathf.Abs(p.x)<=step.extents.x) return step.max.y;
             }
+            if((Mathf.Abs(p.x)<1.82f && p.z>=-31.1f && p.z<=-14.1f) ||
+                (Mathf.Abs(p.x)<1.3f && p.z>9.55f && p.z<16.55f) ||
+                (Mathf.Abs(p.z-6)<1.19f && Mathf.Abs(p.x)>=7.2f && Mathf.Abs(p.x)<=18.2f)) return .023f;
             float radius = new Vector2(p.x,p.z).magnitude;
             if (radius <= 4.55f) return .48f;
             if (radius <= 6.5f) return .36f;
@@ -204,6 +207,7 @@ namespace GuixuMo
                 float sx = (i % 2 == 0 ? -1 : 1) * (8f + (i / 2) * 1.8f);
                 PineTree(home, new Vector3(sx, 0.4f, 8f + i * 2.4f), 6.5f + (i % 3), new Color(0.38f, 0.48f, 0.42f));
             }
+            Sect.Build(home);
             look.RegisterTransform(home);
         }
 
@@ -440,6 +444,9 @@ namespace GuixuMo
             if (_markersRoot != null) Object.Destroy(_markersRoot.gameObject);
             _markersRoot = new GameObject("Markers").transform; _markersRoot.SetParent(ExploreRoot, false);
             Points.Clear();
+            AddPoint(InteractKind.Home,1,0,new Vector3(-17,0,6),"丹霞阁","入阁炼丹");
+            AddPoint(InteractKind.Home,2,0,new Vector3(17,0,6),"铸剑堂","淬炼装备");
+            AddPoint(InteractKind.Home,3,0,new Vector3(0,0,16),"藏经殿","研习功法");
             AddPoint(InteractKind.Home, 0, 0, new Vector3(0, 0, -2.6f), "归墟碑", "回洞府整备（炼器 / 炼丹 / 功法 / 突破）");
             for (int i = 0; i < 12; i++)
             {
