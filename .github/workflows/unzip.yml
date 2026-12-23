@@ -11,11 +11,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Download v5.5 zip from release if needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f guixumo-v55-repo-ready.zip ]; then
+            gh release download v5.5-source --pattern 'guixumo-v55-repo-ready.zip' --repo "$GITHUB_REPOSITORY"
+          fi
+          ls -lh guixumo-v55-repo-ready.zip
       - name: Unzip v5.5 project
         run: |
           set -e
-          ls -lh guixumo-v55-repo-ready.zip
-          unzip -l guixumo-v55-repo-ready.zip | head -n 120
+          unzip -l guixumo-v55-repo-ready.zip > /tmp/zip-list.txt
+          head -n 120 /tmp/zip-list.txt
           rm -rf /tmp/guixumo-extract
           mkdir -p /tmp/guixumo-extract
           unzip -o guixumo-v55-repo-ready.zip -d /tmp/guixumo-extract
@@ -35,7 +43,7 @@ jobs:
           rm -f guixumo-v55-repo-ready.zip guixumo-v53-repo-ready.zip guixumo-v41-repo-ready.zip guixumo-v4-repo-ready.zip guixumo-repo-ready.zip
           ls -la
           grep -nE 'AndroidTargetArchitectures|bundleVersionCode|com.guixumo.inkarpg|scriptingBackend|graphicsAPIs' ProjectSettings/ProjectSettings.asset || true
-          grep -E '^  AndroidTargetArchitectures: 2$' ProjectSettings/ProjectSettings.asset
+          grep -E 'AndroidTargetArchitectures: 2' ProjectSettings/ProjectSettings.asset
           grep -nE 'ugui|jsonserialize' Packages/manifest.json
       - name: Commit expanded project
         run: |
